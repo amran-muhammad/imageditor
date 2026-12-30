@@ -165,6 +165,39 @@ supabase.channel(`project:${id}`, { config: { private: true } })
 - The public RPCs are `SECURITY INVOKER`, so RLS still applies to them, and they aren't granted to `anon`.
 - Authorization never reads `user_metadata`.
 
+## Angular client (`src/app/core/`)
+
+Every service is `providedIn: 'root'`, so there is nothing to register in `app.config.ts`. When `environment.supabaseKey` is empty, `SUPABASE_CLIENT` is `null`, `AuthService.available` is `false`, and the editor runs fully offline as it does today. Any cloud call then throws `BackendError('not_configured')`.
+
+| File | Responsibility |
+|---|---|
+| `supabase/supabase.client.ts` | `SUPABASE_CLIENT` token and `requireClient()` |
+| `supabase/database.types.ts` | Typed schema (hand-written; regenerate with `supabase gen types`) |
+| `supabase/backend-error.ts` | Maps Postgres/PostgREST/Storage errors to `BackendError.code` |
+| `auth/auth.service.ts` | Session signals (`user`, `isSignedIn`, `ready`); password, magic-link and OAuth sign-in |
+| `preferences/preferences.service.ts` | `prefs()` signal, loaded on sign-in; optimistic `update()` |
+| `projects/project.repository.ts` | Projects CRUD, trash, `save`, versions, members |
+| `projects/autosave.controller.ts` | Debounced single-flight autosave: conflict, offline and backoff handling, checkpoints |
+| `projects/autosave.service.ts` | One controller per open project; flushes when the tab is hidden or closed; `cloudSave()` |
+| `templates/template.repository.ts` | Public gallery, my templates, save as template |
+| `storage/storage.service.ts` | Asset upload with metadata row, thumbnails, signed URLs, avatars |
+| `realtime/project-channel.service.ts` | Private `project:{id}` channel: presence (throttled), broadcast, save/version events |
+
+Typical editor wiring:
+
+```ts
+const project = await projects.get(id);
+const saver = autosave.open(id, project.revision);
+// on every history commit:
+saver.markDirty(serializeEditState(state));    // status(): dirty -> saving -> saved
+// Ctrl+S:
+await autosave.cloudSave(id, 'Before colour grade');
+// saver.status() === 'conflict': fetch the project, then
+await saver.resolveConflict(latest.revision, /* keepLocal */ true);
+```
+
+The image itself must be uploaded with `StorageService.uploadProjectAsset()`. The document stores only the returned path, never a data URL, because the document is capped at 2 MB.
+
 ## Applying
 
 The Supabase MCP tools weren't loaded in the editor session where this was written, so nothing has been applied yet. Pick one of these:
