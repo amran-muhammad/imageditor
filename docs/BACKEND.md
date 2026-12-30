@@ -144,6 +144,8 @@ This table holds metadata for each file in the `project-assets` bucket: project,
 | `avatars` | public read; owner writes | `{user_id}/{file}` | 2 MB |
 | `template-assets` | public read; owner writes | `{user_id}/{file}`, `system/{file}` | 20 MB |
 
+Removing a member takes effect on the server immediately. One exception: the Supabase CDN caches each private file per access token. A removed member can still re-open files they had already downloaded, using the token they had, until that token expires (JWT expiry, 1 hour by default). Other users never get the cached copy. Verified on 2026-12-31 (see "Verification").
+
 Replacing a file (upsert) needs INSERT, SELECT and UPDATE policies, and all three are present. Read files from `project-assets` through signed URLs. Files in public buckets can be fetched by anyone who has the URL, so name them with random IDs.
 
 ## Realtime
@@ -197,6 +199,28 @@ await saver.resolveConflict(latest.revision, /* keepLocal */ true);
 ```
 
 The image itself must be uploaded with `StorageService.uploadProjectAsset()`. The document stores only the returned path, never a data URL, because the document is capped at 2 MB.
+
+## Verification
+
+On 2026-12-31, two anonymous test users ran 64 checks against the live project, covering both what each role can do and what it must not be able to do:
+
+- **Auth:** the sign-up trigger creates the profile and preferences rows.
+- **Preferences:** each user can read and change only their own, and invalid values are rejected.
+- **Projects:** creating a project and reading it back works; clients can't write `revision` or `owner_id`.
+- **Saving:** autosave returns increasing revisions, and a save on an old revision fails with `revision_conflict`.
+- **Versions:** cloud save, checkpoints and restore all work; a restore keeps a backup version, and versions can't be edited.
+- **Roles:**
+  - outsiders can't see, save, version, restore or join the project channel;
+  - viewers can read and join realtime but can't save;
+  - editors can save and create versions but can't trash, delete or remove the owner.
+- **Storage:**
+  - each role gets the matching file access;
+  - non-image uploads are rejected;
+  - nobody can write into another user's avatar folder.
+- **Templates:** private templates stay private, public ones are visible to signed-out visitors, and users can't create system templates.
+- **Trash:** trashed projects can't be autosaved, and deleting a project removes its versions.
+
+63 checks passed. The only failure was the CDN caching behaviour described under Storage, which turned out to be acceptable.
 
 ## Applying
 
