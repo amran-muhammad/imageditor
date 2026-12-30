@@ -1,144 +1,516 @@
-﻿// Mirrors supabase/migrations. Regenerate with:
-//   npx supabase gen types typescript --project-id ttnyxaieseayegfguemd > src/app/core/supabase/database.types.ts
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[]
 
-export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+export type Database = {
+  // Allows to automatically instantiate createClient with right options
+  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
+  __InternalSupabase: {
+    PostgrestVersion: "17.2"
+  }
+  public: {
+    Tables: {
+      profiles: {
+        Row: {
+          avatar_path: string | null
+          created_at: string
+          display_name: string | null
+          id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          avatar_path?: string | null
+          created_at?: string
+          display_name?: string | null
+          id: string
+          updated_at?: string
+        }
+        Update: {
+          avatar_path?: string | null
+          created_at?: string
+          display_name?: string | null
+          id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      project_assets: {
+        Row: {
+          byte_size: number
+          created_at: string
+          height: number | null
+          id: string
+          mime_type: string
+          object_path: string
+          project_id: string
+          uploaded_by: string | null
+          width: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          byte_size: number
+          created_at?: string
+          height?: number | null
+          id?: string
+          mime_type: string
+          object_path: string
+          project_id: string
+          uploaded_by?: string | null
+          width?: number | null
+        }
+        Update: {
+          byte_size?: number
+          created_at?: string
+          height?: number | null
+          id?: string
+          mime_type?: string
+          object_path?: string
+          project_id?: string
+          uploaded_by?: string | null
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_assets_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      project_members: {
+        Row: {
+          created_at: string
+          invited_by: string | null
+          project_id: string
+          role: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          invited_by?: string | null
+          project_id: string
+          role: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          invited_by?: string | null
+          project_id?: string
+          role?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_members_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      project_versions: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document: NonNullable<Json>
+          height: number
+          id: string
+          kind: string
+          label: string | null
+          project_id: string
+          source_revision: number
+          thumbnail_path: string | null
+          version_number: number
+          width: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document: NonNullable<Json>
+          height: number
+          id?: string
+          kind?: string
+          label?: string | null
+          project_id: string
+          source_revision: number
+          thumbnail_path?: string | null
+          version_number: number
+          width: number
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document?: NonNullable<Json>
+          height?: number
+          id?: string
+          kind?: string
+          label?: string | null
+          project_id?: string
+          source_revision?: number
+          thumbnail_path?: string | null
+          version_number?: number
+          width?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_versions_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      projects: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          description: string | null
+          document: NonNullable<Json>
+          height: number
+          id: string
+          last_saved_by: string | null
+          owner_id: string
+          revision: number
+          template_id: string | null
+          thumbnail_path: string | null
+          title: string
+          updated_at: string
+          width: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          description?: string | null
+          document?: NonNullable<Json>
+          height: number
+          id?: string
+          last_saved_by?: string | null
+          owner_id?: string
+          revision?: number
+          template_id?: string | null
+          thumbnail_path?: string | null
+          title?: string
+          updated_at?: string
+          width: number
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          description?: string | null
+          document?: NonNullable<Json>
+          height?: number
+          id?: string
+          last_saved_by?: string | null
+          owner_id?: string
+          revision?: number
+          template_id?: string | null
+          thumbnail_path?: string | null
+          title?: string
+          updated_at?: string
+          width?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "projects_template_id_fkey"
+            columns: ["template_id"]
+            isOneToOne: false
+            referencedRelation: "templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      templates: {
+        Row: {
+          category: string
+          created_at: string
+          description: string | null
+          document: NonNullable<Json>
+          height: number
+          id: string
+          is_public: boolean
+          owner_id: string | null
+          sort_order: number
+          tags: string[]
+          thumbnail_path: string | null
+          title: string
+          updated_at: string
+          width: number
+        }
+        ComputedFields: never
+        Insert: {
+          category?: string
+          created_at?: string
+          description?: string | null
+          document?: NonNullable<Json>
+          height: number
+          id?: string
+          is_public?: boolean
+          owner_id?: string | null
+          sort_order?: number
+          tags?: string[]
+          thumbnail_path?: string | null
+          title: string
+          updated_at?: string
+          width: number
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          description?: string | null
+          document?: NonNullable<Json>
+          height?: number
+          id?: string
+          is_public?: boolean
+          owner_id?: string | null
+          sort_order?: number
+          tags?: string[]
+          thumbnail_path?: string | null
+          title?: string
+          updated_at?: string
+          width?: number
+        }
+        Relationships: []
+      }
+      user_preferences: {
+        Row: {
+          autosave_seconds: number
+          export_format: string
+          export_quality: number
+          layout: NonNullable<Json>
+          shortcuts: NonNullable<Json>
+          theme: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          autosave_seconds?: number
+          export_format?: string
+          export_quality?: number
+          layout?: NonNullable<Json>
+          shortcuts?: NonNullable<Json>
+          theme?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          autosave_seconds?: number
+          export_format?: string
+          export_quality?: number
+          layout?: NonNullable<Json>
+          shortcuts?: NonNullable<Json>
+          theme?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      create_project_version: {
+        Args: { p_kind?: string; p_label?: string; p_project_id: string }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          document: NonNullable<Json>
+          height: number
+          id: string
+          kind: string
+          label: string | null
+          project_id: string
+          source_revision: number
+          thumbnail_path: string | null
+          version_number: number
+          width: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "project_versions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      restore_project_version: {
+        Args: { p_version_id: string }
+        Returns: number
+      }
+      save_project: {
+        Args: {
+          p_base_revision: number
+          p_document: Json
+          p_project_id: string
+          p_thumbnail_path?: string
+        }
+        Returns: number
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
+}
+
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+      ? R
+      : never
+    : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I
+      }
+      ? I
+      : never
+    : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U
+      }
+      ? U
+      : never
+    : never
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never) = never,
+> = DefaultSchemaEnumNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+    : never
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never) = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never
+
+export const Constants = {
+  public: {
+    Enums: {},
+  },
+} as const
+
+// -----------------------------------------------------------------------------
+// App aliases. Everything ABOVE this line is generated by
+//   npx supabase gen types --remote --lang typescript --schema public
+// When you regenerate, keep this block. Check constraints aren't Postgres
+// enums, so the generator types these columns as plain `string`; the aliases
+// below narrow them to the values the constraints allow.
+// -----------------------------------------------------------------------------
 
 export type ProjectRole = 'owner' | 'editor' | 'viewer';
 export type VersionKind = 'manual' | 'autosave' | 'restore';
 export type Theme = 'system' | 'light' | 'dark';
 export type ExportFormat = 'image/png' | 'image/jpeg' | 'image/webp';
 
-type Table<Row, Insert, Update = Partial<Insert>> = {
-  Row: Row;
-  Insert: Insert;
-  Update: Update;
-  Relationships: [];
-};
-
-export type ProfileRow = {
-  id: string;
-  display_name: string | null;
-  avatar_path: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export type UserPreferencesRow = {
-  user_id: string;
+export type ProfileRow = Tables<'profiles'>;
+export type UserPreferencesRow = Omit<Tables<'user_preferences'>, 'theme' | 'export_format'> & {
   theme: Theme;
   export_format: ExportFormat;
-  export_quality: number;
-  autosave_seconds: number;
-  layout: Json;
-  shortcuts: Json;
-  updated_at: string;
 };
-
-export type TemplateRow = {
-  id: string;
-  owner_id: string | null;
-  title: string;
-  description: string | null;
-  category: string;
-  tags: string[];
-  width: number;
-  height: number;
-  document: Json;
-  thumbnail_path: string | null;
-  is_public: boolean;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ProjectRow = {
-  id: string;
-  owner_id: string;
-  title: string;
-  description: string | null;
-  width: number;
-  height: number;
-  document: Json;
-  revision: number;
-  thumbnail_path: string | null;
-  template_id: string | null;
-  last_saved_by: string | null;
-  deleted_at: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ProjectMemberRow = {
-  project_id: string;
-  user_id: string;
-  role: ProjectRole;
-  invited_by: string | null;
-  created_at: string;
-};
-
-export type ProjectVersionRow = {
-  id: string;
-  project_id: string;
-  version_number: number;
-  kind: VersionKind;
-  label: string | null;
-  document: Json;
-  width: number;
-  height: number;
-  thumbnail_path: string | null;
-  source_revision: number;
-  created_by: string | null;
-  created_at: string;
-};
-
-export type ProjectAssetRow = {
-  id: string;
-  project_id: string;
-  uploaded_by: string | null;
-  object_path: string;
-  mime_type: string;
-  byte_size: number;
-  width: number | null;
-  height: number | null;
-  created_at: string;
-};
-
-export type Database = {
-  public: {
-    Tables: {
-      profiles: Table<ProfileRow, Pick<ProfileRow, 'id'> & Partial<ProfileRow>,
-        Partial<Pick<ProfileRow, 'display_name' | 'avatar_path'>>>;
-      user_preferences: Table<UserPreferencesRow, Pick<UserPreferencesRow, 'user_id'> & Partial<UserPreferencesRow>,
-        Partial<Omit<UserPreferencesRow, 'user_id' | 'updated_at'>>>;
-      templates: Table<TemplateRow,
-        Pick<TemplateRow, 'title' | 'width' | 'height' | 'owner_id'> & Partial<TemplateRow>>;
-      projects: Table<ProjectRow,
-        Pick<ProjectRow, 'width' | 'height'> & Partial<Omit<ProjectRow, 'revision' | 'last_saved_by'>>,
-        Partial<Pick<ProjectRow, 'title' | 'description' | 'width' | 'height' | 'document' | 'thumbnail_path' | 'deleted_at'>>>;
-      project_members: Table<ProjectMemberRow,
-        Pick<ProjectMemberRow, 'project_id' | 'user_id' | 'role' | 'invited_by'>,
-        Pick<ProjectMemberRow, 'role'>>;
-      project_versions: Table<ProjectVersionRow, never, never>;
-      project_assets: Table<ProjectAssetRow,
-        Pick<ProjectAssetRow, 'project_id' | 'object_path' | 'mime_type' | 'byte_size'> & Partial<ProjectAssetRow>,
-        never>;
-    };
-    Views: { [_ in never]: never };
-    Functions: {
-      save_project: {
-        Args: { p_project_id: string; p_document: Json; p_base_revision: number; p_thumbnail_path?: string | null };
-        Returns: number;
-      };
-      create_project_version: {
-        Args: { p_project_id: string; p_label?: string | null; p_kind?: 'manual' | 'autosave' };
-        Returns: ProjectVersionRow;
-      };
-      restore_project_version: {
-        Args: { p_version_id: string };
-        Returns: number;
-      };
-    };
-    Enums: { [_ in never]: never };
-    CompositeTypes: { [_ in never]: never };
-  };
-};
+export type TemplateRow = Tables<'templates'>;
+export type ProjectRow = Tables<'projects'>;
+export type ProjectMemberRow = Omit<Tables<'project_members'>, 'role'> & { role: ProjectRole };
+export type ProjectVersionRow = Omit<Tables<'project_versions'>, 'kind'> & { kind: VersionKind };
+export type ProjectAssetRow = Tables<'project_assets'>;
