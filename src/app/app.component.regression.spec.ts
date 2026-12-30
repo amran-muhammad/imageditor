@@ -289,6 +289,67 @@ describe('AppComponent regressions', () => {
     expect(app.toasts().some(t => t.text.includes('scaled to'))).toBeTrue();
   });
 
+  describe('touch', () => {
+    const touch = (type: string, id: number, x: number, y: number) =>
+      canvas().dispatchEvent(new PointerEvent(type, {
+        pointerId: id, pointerType: 'touch', isPrimary: id === 1, clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true,
+      }));
+    const fraction = (x: number, y: number) => {
+      const r = canvas().getBoundingClientRect();
+      return { fx: (x - r.left) / r.width, fy: (y - r.top) / r.height };
+    };
+
+    it('pinching apart zooms in around the point between the fingers', async () => {
+      await open(600, 400);
+      const r = canvas().getBoundingClientRect();
+      const mx = r.left + r.width * 0.6, my = r.top + r.height * 0.6; // off-centre, within scroll range
+      const before = fraction(mx, my);
+      const z0 = app.zoom();
+      touch('pointerdown', 1, mx - 20, my);
+      touch('pointerdown', 2, mx + 20, my);
+      touch('pointermove', 1, mx - 40, my);
+      touch('pointermove', 2, mx + 40, my);
+      expect(app.zoom()).toBeCloseTo(z0 * 2, 5);
+      const after = fraction(mx, my);
+      expect(after.fx).toBeCloseTo(before.fx, 2);
+      expect(after.fy).toBeCloseTo(before.fy, 2);
+      touch('pointerup', 1, mx - 40, my);
+      touch('pointerup', 2, mx + 40, my);
+      expect(app.doc!.past.length).toBe(0);
+    });
+
+    it('a pinch with the brush leaves no stroke and no undo step behind', async () => {
+      await open(400, 300);
+      app.setMode('brush');
+      const r = canvas().getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      touch('pointerdown', 1, x - 30, y);
+      expect(app.doc!.state.layers.length).withContext('first finger starts a stroke').toBe(1);
+      touch('pointerdown', 2, x + 30, y);
+      touch('pointermove', 1, x - 60, y);
+      touch('pointermove', 2, x + 60, y);
+      touch('pointerup', 1, x - 60, y);
+      touch('pointerup', 2, x + 60, y);
+      expect(app.doc!.state.layers.length).toBe(0);
+      expect(app.doc!.past.length).toBe(0);
+      expect(app.zoom()).toBeGreaterThan(1);
+    });
+
+    it('one finger still draws', async () => {
+      await open(400, 300);
+      app.setMode('brush');
+      const r = canvas().getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      touch('pointerdown', 1, x, y);
+      touch('pointermove', 1, x + 40, y + 20);
+      touch('pointerup', 1, x + 40, y + 20);
+      const stroke = app.doc!.state.layers[0] as Internals;
+      expect(stroke.kind).toBe('draw');
+      expect(stroke.points.length).toBe(2);
+      expect(app.zoom()).toBe(1);
+    });
+  });
+
   it('BUG-10: a locked layer cannot be deleted, moved or restyled, but can still be hidden and unlocked', async () => {
     await open(300, 200);
     const id = placeSticker();

@@ -1,5 +1,5 @@
 <div class="app" [attr.data-theme]="layout.theme" [class.compact]="compact" [class.phone]="phone"
-  [class.resizing]="!!panelDrag">
+  [class.sheet-open]="compact && !!sheet" [class.resizing]="!!panelDrag">
 
   <!-- ===================== Toolbar ===================== -->
   <header class="toolbar">
@@ -79,6 +79,7 @@
           <button class="rail-btn" [class.active]="mode === r.mode" (click)="setMode(r.mode)"
             [attr.data-tip]="r.name + '  ' + r.key" [attr.aria-label]="r.name" [attr.aria-pressed]="mode === r.mode">
             <app-icon [name]="r.icon" [size]="20" />
+            @if (phone) { <span class="rail-label">{{ r.short }}</span> }
           </button>
         } @else {
           <span class="rail-sep"></span>

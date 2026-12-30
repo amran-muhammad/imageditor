@@ -21,6 +21,7 @@
   --checker-b: #22252b;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
   --tip-bg: #000;
+  --rail-shadow: rgba(255, 255, 255, 0.16);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   color-scheme: dark;
 }
@@ -44,6 +45,7 @@
   --checker-b: #f4f5f7;
   --shadow: 0 12px 32px rgba(20, 24, 33, 0.14), 0 2px 6px rgba(20, 24, 33, 0.08);
   --tip-bg: #16181d;
+  --rail-shadow: rgba(20, 24, 33, 0.22);
   color-scheme: light;
 }
 
@@ -323,12 +325,26 @@ kbd {
   border-right: 1px solid var(--border);
   z-index: 10;
   scrollbar-width: none;
+  overscroll-behavior: contain;
+  // Scroll shadows: the "local" covers scroll with the content and hide the shadows at either end,
+  // so a shadow only shows on a side where more tools are hidden.
+  background:
+    linear-gradient(var(--surface) 30%, transparent) top / 100% 36px no-repeat local,
+    linear-gradient(transparent, var(--surface) 70%) bottom / 100% 36px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--rail-shadow), transparent) top / 100% 12px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--rail-shadow), transparent) bottom / 100% 12px no-repeat scroll,
+    var(--surface);
+
+  &::-webkit-scrollbar { display: none; }
 }
+
+.rail-label { display: none; }
+
+.app:not(.phone) .rail { overflow-y: auto; }
 
 @media (max-height: 700px) {
   .app:not(.phone) .rail {
     gap: 1px;
-    overflow-y: auto;
 
     .rail-btn { width: 34px; height: 34px; }
     .rail-sep { margin: 3px 0; }
@@ -432,6 +448,8 @@ kbd {
   &.dragging { opacity: 0.4; }
 
   &.collapsed .panel-body-wrap { grid-template-rows: 0fr; }
+  // A 0fr row can't shrink below the body's padding, which left a strip of content showing.
+  &.collapsed .panel-body { padding-top: 0; padding-bottom: 0; }
 }
 
 .panel-head {
@@ -459,6 +477,7 @@ kbd {
   grid-template-rows: 1fr;
   flex: 1;
   min-height: 0;
+  overflow: hidden; // a collapsed (0fr) panel otherwise still shows its body's padding
   transition: grid-template-rows 0.22s var(--ease);
 }
 
@@ -475,6 +494,14 @@ kbd {
     gap: 0;
     padding: 0;
   }
+}
+
+// Panel content scrolls as a whole. Without this, children that have their own `overflow` (the asset
+// tab bar, for one) get a min-height of 0 and are squashed flat once the content is taller than the
+// panel, which is what broke the Frames tab. The virtual layer list is the one child meant to shrink.
+.panel-body > :not(.virtual),
+.sheet-body > :not(.virtual) {
+  flex-shrink: 0;
 }
 
 .split {
@@ -598,6 +625,10 @@ kbd {
   display: flex;
   overflow: auto;
   transition: background-color 0.2s;
+
+  // With a photo open the editor handles touch itself: two fingers pinch-zoom the photo (not the
+  // page) and one finger beside the photo pans it.
+  &.has-doc { touch-action: none; }
 
   &.drag-over {
     background: var(--accent-soft);
@@ -1285,8 +1316,9 @@ fieldset.plain {
   position: sticky;
   top: 0;
   z-index: 2;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+
+  button { flex: 1 0 auto; min-width: 0; padding: 0 7px; }
 }
 
 .assets-body {
@@ -1446,6 +1478,10 @@ fieldset.plain {
 
 // ============ Sheet (compact) ============
 
+// While the compact sheet is open the canvas area makes room for it, so the photo is refitted
+// into the visible part instead of being hidden behind the sheet.
+.app.compact.sheet-open:not(.phone) .center { margin-right: min(360px, 50vw); }
+
 .sheet {
   position: fixed;
   top: 46px;
@@ -1454,7 +1490,7 @@ fieldset.plain {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  width: min(380px, 92vw);
+  width: min(360px, 50vw);
   background: var(--surface);
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow);
@@ -1627,9 +1663,25 @@ fieldset.plain {
 .app.compact {
   .brand-name { display: none; }
   .toolbar-center { justify-content: flex-start; }
+
+  // All five panel tabs must fit the sheet's width: icon over a short label.
+  .sheet-tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 42px;
+    padding: 0 2px;
+    font-size: 10.5px;
+
+    span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  }
 }
 
 .app.phone {
+  --rail-h: 62px;
+  --sheet-h: min(44vh, 400px);
   grid-template-rows: 48px minmax(0, 1fr);
 
   .toolbar { gap: 6px; padding: 0 6px; }
@@ -1641,18 +1693,48 @@ fieldset.plain {
     order: 2;
     flex-direction: row;
     width: 100%;
-    height: 56px;
-    padding: 0 8px;
-    gap: 4px;
+    height: calc(var(--rail-h) + env(safe-area-inset-bottom));
+    padding: 0 6px env(safe-area-inset-bottom);
+    gap: 2px;
     overflow-x: auto;
     overflow-y: hidden;
+    scroll-snap-type: x proximity;
     border-right: 0;
     border-top: 1px solid var(--border);
-    padding-bottom: env(safe-area-inset-bottom);
+    background:
+      linear-gradient(to right, var(--surface) 30%, transparent) left / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 30%, transparent) right / 36px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--rail-shadow), transparent) left / 14px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--rail-shadow), transparent) right / 14px 100% no-repeat scroll,
+      var(--surface);
   }
 
-  .rail-sep { width: 1px; height: 22px; margin: 0 4px; }
-  .rail-btn { width: 42px; height: 42px; }
+  .rail-sep { width: 1px; height: 28px; margin: 0 3px; }
+
+  .rail-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: 56px;
+    height: 52px;
+    scroll-snap-align: start;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .rail-label {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    line-height: 1;
+  }
+
+  // The canvas area ends where the sheet begins, so the photo is refitted above it.
+  &.sheet-open .center { padding-bottom: var(--sheet-h); }
 
   .center { order: 1; flex: 1; min-height: 0; }
   .doc-tabs { height: 32px; }
@@ -1663,9 +1745,9 @@ fieldset.plain {
     top: auto;
     left: 0;
     right: 0;
-    bottom: calc(56px + env(safe-area-inset-bottom));
+    bottom: calc(var(--rail-h) + env(safe-area-inset-bottom));
     width: auto;
-    height: min(46vh, 420px);
+    height: var(--sheet-h);
     border-left: 0;
     border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0;

@@ -64,23 +64,24 @@ export class AppComponent implements OnDestroy {
 
   // ---------- Static UI data ----------
 
-  readonly rail: ({ mode: Mode; icon: string; name: string; key: string } | null)[] = [
-    { mode: 'select', icon: 'cursor', name: 'Select & move', key: 'V' },
-    { mode: 'hand', icon: 'hand', name: 'Hand (pan)', key: 'H' },
-    { mode: 'crop', icon: 'crop', name: 'Crop, rotate & resize', key: 'C' },
+  /** `short` is the label under the icon in the phone tool bar. */
+  readonly rail: ({ mode: Mode; icon: string; name: string; short: string; key: string } | null)[] = [
+    { mode: 'select', icon: 'cursor', name: 'Select & move', short: 'Select', key: 'V' },
+    { mode: 'hand', icon: 'hand', name: 'Hand (pan)', short: 'Pan', key: 'H' },
+    { mode: 'crop', icon: 'crop', name: 'Crop, rotate & resize', short: 'Crop', key: 'C' },
     null,
-    { mode: 'brush', icon: 'brush', name: 'Brush', key: 'B' },
-    { mode: 'shape', icon: 'shapes', name: 'Shapes', key: 'U' },
-    { mode: 'mosaic', icon: 'grid', name: 'Mosaic / blur brush', key: 'M' },
-    { mode: 'text', icon: 'type', name: 'Text', key: 'T' },
-    { mode: 'sticker', icon: 'smile', name: 'Stickers', key: 'S' },
+    { mode: 'brush', icon: 'brush', name: 'Brush', short: 'Brush', key: 'B' },
+    { mode: 'shape', icon: 'shapes', name: 'Shapes', short: 'Shapes', key: 'U' },
+    { mode: 'mosaic', icon: 'grid', name: 'Mosaic / blur brush', short: 'Mosaic', key: 'M' },
+    { mode: 'text', icon: 'type', name: 'Text', short: 'Text', key: 'T' },
+    { mode: 'sticker', icon: 'smile', name: 'Stickers', short: 'Stickers', key: 'S' },
     null,
-    { mode: 'adjust', icon: 'sliders', name: 'Adjust', key: 'A' },
-    { mode: 'filters', icon: 'filters', name: 'Filters', key: 'F' },
-    { mode: 'frames', icon: 'frame', name: 'Frames', key: 'G' },
+    { mode: 'adjust', icon: 'sliders', name: 'Adjust', short: 'Adjust', key: 'A' },
+    { mode: 'filters', icon: 'filters', name: 'Filters', short: 'Filters', key: 'F' },
+    { mode: 'frames', icon: 'frame', name: 'Frames', short: 'Frames', key: 'G' },
     null,
-    { mode: 'ai', icon: 'sparkles', name: 'AI tools', key: 'I' },
-    { mode: 'erase', icon: 'eraser', name: 'AI magic eraser', key: 'E' },
+    { mode: 'ai', icon: 'sparkles', name: 'AI tools', short: 'AI', key: 'I' },
+    { mode: 'erase', icon: 'eraser', name: 'AI magic eraser', short: 'Eraser', key: 'E' },
   ];
   readonly modeHints: Record<Mode, string> = {
     select: 'Click a layer to select it, drag to move. Right-click for more options.',
@@ -252,11 +253,28 @@ export class AppComponent implements OnDestroy {
     this.markDirty();
   };
   private onCanvasMove = (e: PointerEvent) => this.onPointerMove(e);
+  /** Touch pointers currently on the stage, by pointer id (client coordinates). */
+  private touches = new Map<number, Pt>();
+  /** Two-finger pinch in progress: start distance and zoom, and the image point (0–1) under the fingers. */
+  private pinch: { dist: number; zoom: number; fx: number; fy: number } | null = null;
+  /** One-finger drag on the empty stage around the photo: pans the view. */
+  private touchPan: { x: number; y: number; sl: number; st: number } | null = null;
+  /** What the first finger changed, so it can be taken back if it turns out to start a pinch. */
+  private touchStart: { doc: ImageDoc; past: number; at: number; selected: number; erase: number; crop: Rect | null } | null = null;
+  private stageListeners: [string, (e: PointerEvent) => void][] = [
+    ['pointerdown', e => this.onStageTouchDown(e)],
+    ['pointermove', e => this.onStageTouchMove(e)],
+    ['pointerup', e => this.onStageTouchEnd(e)],
+    ['pointercancel', e => this.onStageTouchEnd(e)],
+  ];
 
   @ViewChild('fileInput') fileInput?: ElementRef<HTMLInputElement>;
   @ViewChild('stage') set stageRef(el: ElementRef<HTMLDivElement> | undefined) {
     this.stageObserver?.disconnect();
+    // Attached directly, like the canvas pointermove, so finger movement doesn't run change detection.
+    this.stageListeners.forEach(([t, fn]) => this.stageEl?.removeEventListener(t, fn as EventListener));
     this.stageEl = el?.nativeElement;
+    this.stageListeners.forEach(([t, fn]) => this.stageEl?.addEventListener(t, fn as EventListener));
     if (this.stageEl) {
       this.stageObserver = new ResizeObserver(() => {
         if (this.fitRaf) return;
@@ -282,6 +300,7 @@ export class AppComponent implements OnDestroy {
 
   ngOnDestroy() {
     this.stageObserver?.disconnect();
+    this.stageListeners.forEach(([t, fn]) => this.stageEl?.removeEventListener(t, fn as EventListener));
     this.canvas?.removeEventListener('pointermove', this.onCanvasMove);
     this.mqCompact.removeEventListener('change', this.onMedia);
     this.mqPhone.removeEventListener('change', this.onMedia);
@@ -1075,7 +1094,16 @@ export class AppComponent implements OnDestroy {
 
   onPointerDown(e: PointerEvent) {
     const d = this.doc;
-    if (!this.canvas || !d || e.button === 2 || this.pointerDown) return;
+    if (!this.canvas || !d || e.button === 2) return;
+    if (e.pointerType === 'touch') {
+      // Another finger is already down: this one starts a pinch (handled on the stage), not a tool.
+      if (this.touches.size) return;
+      this.touchStart = {
+        doc: d, past: d.past.length, at: performance.now(), selected: this.selectedId,
+        erase: this.eraseStrokes.length, crop: this.cropRect,
+      };
+    }
+    if (this.pointerDown) return;
     this.closeMenus();
     if (this.tool === 'hand' || e.button === 1) {
       // Panning only moves the view, so it stays available while edits are locked.
@@ -1426,7 +1454,97 @@ export class AppComponent implements OnDestroy {
   onWheel(e: WheelEvent) {
     if (!e.ctrlKey || !this.doc) return;
     e.preventDefault();
-    this.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+    // Ctrl+wheel and trackpad pinch zoom around the pointer, not the middle of the view.
+    if (this.canvas) this.zoomAround(this.zoom() * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
+  }
+
+  /** Where client point (x, y) falls on the canvas, as fractions of its width and height. */
+  private canvasFraction(x: number, y: number): { fx: number; fy: number } {
+    const r = this.canvas!.getBoundingClientRect();
+    return { fx: r.width ? (x - r.left) / r.width : 0.5, fy: r.height ? (y - r.top) / r.height : 0.5 };
+  }
+
+  /**
+   * Sets the zoom, then scrolls so the image point at fraction (fx, fy) sits under client point
+   * (x, y). Without `at`, the point currently under (x, y) stays where it is.
+   */
+  private zoomAround(z: number, x: number, y: number, at = this.canvasFraction(x, y)) {
+    const st = this.stageEl, c = this.canvas;
+    if (!st || !c) return;
+    this.setZoom(z);
+    const r = c.getBoundingClientRect();
+    st.scrollLeft += r.left + at.fx * r.width - x;
+    st.scrollTop += r.top + at.fy * r.height - y;
+  }
+
+  // ---------- Touch: pinch zoom and pan ----------
+
+  private onStageTouchDown(e: PointerEvent) {
+    if (e.pointerType !== 'touch' || !this.imageReady || !this.stageEl || !this.canvas) return;
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // A finger the canvas didn't capture (it landed beside the photo) still sends its moves here.
+    if (!this.canvas.hasPointerCapture(e.pointerId)) {
+      try { this.stageEl.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    }
+
+    if (this.touches.size === 2) {
+      this.undoFirstTouch();
+      this.touchPan = null;
+      const [a, b] = [...this.touches.values()];
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      this.pinch = { dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), zoom: this.zoom(), ...this.canvasFraction(mid.x, mid.y) };
+    } else if (this.touches.size === 1 && e.target !== this.canvas) {
+      const st = this.stageEl;
+      this.touchPan = { x: e.clientX, y: e.clientY, sl: st.scrollLeft, st: st.scrollTop };
+    }
+  }
+
+  private onStageTouchMove(e: PointerEvent) {
+    if (e.pointerType !== 'touch' || !this.touches.has(e.pointerId)) return;
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const st = this.stageEl;
+    if (!st) return;
+    if (this.pinch && this.touches.size >= 2) {
+      const [a, b] = [...this.touches.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      // The image point that started under the fingers follows their midpoint, so moving both
+      // fingers together pans while pinching.
+      this.zoomAround(this.pinch.zoom * (dist / this.pinch.dist), (a.x + b.x) / 2, (a.y + b.y) / 2, this.pinch);
+    } else if (this.touchPan) {
+      st.scrollLeft = this.touchPan.sl - (e.clientX - this.touchPan.x);
+      st.scrollTop = this.touchPan.st - (e.clientY - this.touchPan.y);
+    }
+  }
+
+  private onStageTouchEnd(e: PointerEvent) {
+    if (e.pointerType !== 'touch' || !this.touches.delete(e.pointerId)) return;
+    if (this.touches.size < 2) this.pinch = null;
+    if (!this.touches.size) {
+      this.touchPan = null;
+      this.touchStart = null;
+    }
+  }
+
+  /**
+   * A second finger arrived, so the first one began a pinch rather than a tool action. Its gesture
+   * always ends here. If it landed moments ago, what it changed (a stroke begun, a sticker placed,
+   * a selection made) is taken back too; a longer stroke that was clearly intended is kept.
+   */
+  private undoFirstTouch() {
+    const t = this.touchStart;
+    this.touchStart = null;
+    this.cancelGesture();
+    const d = this.doc;
+    if (!t || !d || t.doc !== d || performance.now() - t.at > 400) return;
+    if (d.past.length > t.past) {
+      d.state = d.past[t.past];
+      d.past.length = t.past;
+    }
+    this.selectedId = t.selected;
+    this.eraseStrokes.length = Math.min(this.eraseStrokes.length, t.erase);
+    this.cropRect = t.crop;
+    this.render();
+    this.markDirty();
   }
 
   fitToStage() {
