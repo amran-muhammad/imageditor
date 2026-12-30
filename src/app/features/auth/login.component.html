@@ -1,0 +1,85 @@
+<main class="page">
+  <section class="card" aria-labelledby="login-title">
+    <a class="brand" routerLink="/editor">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 4h16v16H4z" fill="none" stroke="currentColor" stroke-width="2" /><path d="M4 16l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg>
+      </span>
+      Easy Image Editor
+    </a>
+
+    @if (mode() === 'signin' || mode() === 'signup') {
+      <div class="tabs" role="tablist">
+        <button role="tab" [attr.aria-selected]="mode() === 'signin'" [class.active]="mode() === 'signin'" (click)="setMode('signin')">Sign in</button>
+        <button role="tab" [attr.aria-selected]="mode() === 'signup'" [class.active]="mode() === 'signup'" (click)="setMode('signup')">Create account</button>
+      </div>
+    }
+
+    <h1 id="login-title">{{ title() }}</h1>
+    <p class="lede">
+      @switch (mode()) {
+        @case ('signup') { Save your edits to the cloud and pick up on any device. }
+        @case ('magic') { We'll email you a link that signs you in. No password needed. }
+        @case ('reset') { Enter your email and we'll send a link to choose a new password. }
+        @default { Welcome back. Your projects are waiting. }
+      }
+    </p>
+
+    <form (ngSubmit)="submit()" novalidate>
+      @if (mode() === 'signup') {
+        <label class="field">
+          <span>Name <em>(optional)</em></span>
+          <input class="input" name="name" autocomplete="name" [ngModel]="name()" (ngModelChange)="name.set($event)">
+        </label>
+      }
+
+      <label class="field">
+        <span>Email</span>
+        <input class="input" name="email" type="email" autocomplete="email" required autofocus
+          [ngModel]="email()" (ngModelChange)="email.set($event)">
+      </label>
+
+      @if (needsPassword()) {
+        <label class="field">
+          <span class="row">
+            Password
+            @if (mode() === 'signin') {
+              <button type="button" class="link small" (click)="setMode('reset')">Forgot password?</button>
+            }
+          </span>
+          <span class="password">
+            <input class="input" name="password" required
+              [type]="showPassword() ? 'text' : 'password'"
+              [attr.autocomplete]="mode() === 'signup' ? 'new-password' : 'current-password'"
+              [attr.minlength]="mode() === 'signup' ? minPassword : null"
+              [ngModel]="password()" (ngModelChange)="password.set($event)">
+            <button type="button" class="reveal" (click)="showPassword.set(!showPassword())"
+              [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'">{{ showPassword() ? 'Hide' : 'Show' }}</button>
+          </span>
+          @if (mode() === 'signup') {
+            <small class="hint" [class.ok]="password().length >= minPassword">At least {{ minPassword }} characters</small>
+          }
+        </label>
+      }
+
+      @if (error()) { <p class="msg error" role="alert">{{ error() }}</p> }
+      @if (notice()) { <p class="msg notice" role="status">{{ notice() }}</p> }
+
+      <button class="btn primary" type="submit" [disabled]="!canSubmit()">
+        @if (pending()) { <span class="spinner" aria-hidden="true"></span> }
+        {{ submitLabel() }}
+      </button>
+    </form>
+
+    <div class="alt">
+      @if (mode() === 'signin') {
+        <button type="button" class="link" (click)="setMode('magic')">Email me a sign-in link instead</button>
+      } @else if (mode() === 'magic' || mode() === 'reset') {
+        <button type="button" class="link" (click)="setMode('signin')">Back to sign in</button>
+      }
+    </div>
+
+    <div class="divider"><span>or</span></div>
+    <a class="btn ghost" routerLink="/editor">Continue without an account</a>
+    <p class="fine">Without an account, edits stay in this browser tab only.</p>
+  </section>
+</main>

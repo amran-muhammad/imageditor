@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+﻿import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Provider, Session, User } from '@supabase/supabase-js';
 import { BackendError, toBackendError } from '../supabase/backend-error';
 import { SUPABASE_CLIENT, requireClient } from '../supabase/supabase.client';
@@ -37,7 +37,7 @@ export class AuthService {
     const { data, error } = await requireClient(this.client).auth.signUp({
       email,
       password,
-      options: { data: fullName ? { full_name: fullName } : undefined, emailRedirectTo: location.origin },
+      options: { data: fullName ? { full_name: fullName } : undefined, emailRedirectTo: authRedirect() },
     });
     if (error) throw toBackendError(error);
     return !data.session;
@@ -46,7 +46,7 @@ export class AuthService {
   async signInWithMagicLink(email: string): Promise<void> {
     const { error } = await requireClient(this.client).auth.signInWithOtp({
       email,
-      options: { emailRedirectTo: location.origin },
+      options: { emailRedirectTo: authRedirect() },
     });
     if (error) throw toBackendError(error);
   }
@@ -54,14 +54,14 @@ export class AuthService {
   async signInWithOAuth(provider: Provider): Promise<void> {
     const { error } = await requireClient(this.client).auth.signInWithOAuth({
       provider,
-      options: { redirectTo: location.origin },
+      options: { redirectTo: authRedirect() },
     });
     if (error) throw toBackendError(error);
   }
 
   async resetPassword(email: string): Promise<void> {
     const { error } = await requireClient(this.client).auth.resetPasswordForEmail(email, {
-      redirectTo: location.origin,
+      redirectTo: authRedirect(),
     });
     if (error) throw toBackendError(error);
   }
@@ -76,4 +76,9 @@ export class AuthService {
     if (!id) throw new BackendError('not_signed_in', 'Sign in to use cloud features.');
     return id;
   }
+}
+
+/** Where email links and OAuth return to. Must be listed under Auth > URL Configuration > Redirect URLs. */
+function authRedirect(): string {
+  return `/projects`;
 }

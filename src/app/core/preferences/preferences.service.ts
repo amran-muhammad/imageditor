@@ -1,10 +1,10 @@
-import { Injectable, effect, inject, signal } from '@angular/core';
+﻿import { Injectable, effect, inject, signal } from '@angular/core';
 import { AuthService } from '../auth/auth.service';
 import { toBackendError, unwrap } from '../supabase/backend-error';
-import { Database, UserPreferencesRow } from '../supabase/database.types';
+import { UserPreferencesRow } from '../supabase/database.types';
 import { SUPABASE_CLIENT, requireClient } from '../supabase/supabase.client';
 
-export type PreferencesPatch = Database['public']['Tables']['user_preferences']['Update'];
+export type PreferencesPatch = Partial<Omit<UserPreferencesRow, 'user_id' | 'updated_at'>>;
 
 export const DEFAULT_PREFERENCES: Omit<UserPreferencesRow, 'user_id' | 'updated_at'> = {
   theme: 'system',
@@ -41,7 +41,7 @@ export class PreferencesService {
     try {
       const row = unwrap(await requireClient(this.client).from('user_preferences')
         .update(patch).eq('user_id', uid).select('*').single());
-      this._prefs.set(stripKeys(row));
+      this._prefs.set(stripKeys(row as UserPreferencesRow));
     } catch (err) {
       this._prefs.set(previous);
       throw toBackendError(err);
@@ -55,7 +55,7 @@ export class PreferencesService {
     // Users created before the sign-up trigger existed have no row yet.
     const row = data ?? unwrap(await db.from('user_preferences').insert({ user_id: uid }).select('*').single());
     if (this.auth.userId() !== uid) return;  // signed out / switched while loading
-    this._prefs.set(stripKeys(row));
+    this._prefs.set(stripKeys(row as UserPreferencesRow));
     this._loaded.set(true);
   }
 }

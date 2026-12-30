@@ -64,6 +64,7 @@
         [attr.data-tip]="layout.theme === 'dark' ? 'Light theme' : 'Dark theme'">
         <app-icon [name]="layout.theme === 'dark' ? 'sun' : 'moon'" />
       </button>
+      <app-cloud-menu />
       <button class="btn primary export-btn" (click)="openDialog('export')" [disabled]="!imageReady || busy">
         <app-icon name="download" [size]="16" /><span>Export</span>
       </button>

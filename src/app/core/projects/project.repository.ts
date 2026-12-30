@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+﻿import { Injectable, inject } from '@angular/core';
 import { AuthService } from '../auth/auth.service';
 import { toBackendError, unwrap } from '../supabase/backend-error';
 import { Json, ProjectMemberRow, ProjectRole, ProjectRow, ProjectVersionRow, VersionKind } from '../supabase/database.types';
@@ -82,7 +82,7 @@ export class ProjectRepository {
       p_project_id: id,
       p_document: document,
       p_base_revision: baseRevision,
-      p_thumbnail_path: thumbnailPath ?? null,
+      p_thumbnail_path: thumbnailPath,
     }));
   }
 
@@ -93,16 +93,16 @@ export class ProjectRepository {
       .select('id, project_id, version_number, kind, label, width, height, thumbnail_path, source_revision, created_by, created_at')
       .eq('project_id', projectId);
     if (kinds?.length) q = q.in('kind', kinds);
-    return unwrap(await q.order('version_number', { ascending: false }).limit(200));
+    return unwrap(await q.order('version_number', { ascending: false }).limit(200)) as VersionSummary[];
   }
 
   async getVersion(versionId: string): Promise<ProjectVersionRow> {
-    return unwrap(await this.db.from('project_versions').select('*').eq('id', versionId).single());
+    return unwrap(await this.db.from('project_versions').select('*').eq('id', versionId).single()) as ProjectVersionRow;
   }
 
   /** Cloud save (manual) or checkpoint (autosave) of the current server copy. */
   async createVersion(projectId: string, label: string | null = null, kind: 'manual' | 'autosave' = 'manual'): Promise<ProjectVersionRow> {
-    return unwrap(await this.db.rpc('create_project_version', { p_project_id: projectId, p_label: label, p_kind: kind }));
+    return unwrap(await this.db.rpc('create_project_version', { p_project_id: projectId, p_label: label ?? undefined, p_kind: kind })) as ProjectVersionRow;
   }
 
   /** Returns the project's new revision. */
@@ -113,7 +113,7 @@ export class ProjectRepository {
   // ----------------------------------------------------------- members
 
   async listMembers(projectId: string): Promise<ProjectMemberRow[]> {
-    return unwrap(await this.db.from('project_members').select('*').eq('project_id', projectId));
+    return unwrap(await this.db.from('project_members').select('*').eq('project_id', projectId)) as ProjectMemberRow[];
   }
 
   async addMember(projectId: string, userId: string, role: Exclude<ProjectRole, 'owner'>): Promise<void> {

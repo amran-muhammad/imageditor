@@ -10,6 +10,7 @@ import {
 } from './image-ops';
 import { AiService } from './ai/ai.service';
 import { IconComponent } from './ui/icon.component';
+import { CloudMenuComponent } from './cloud/cloud-menu.component';
 import { CursorReadoutComponent } from './ui/cursor-readout.component';
 import { DOCK_MAX, DOCK_MIN, DockSide, Layout, PANEL_META, PanelId, PanelState, loadLayout, saveLayout } from './ui/layout';
 import {
@@ -49,7 +50,7 @@ interface Gesture {
  */
 @Component({
   selector: 'app-root',
-  imports: [FormsModule, NgTemplateOutlet, IconComponent, CursorReadoutComponent, CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf],
+  imports: [FormsModule, NgTemplateOutlet, IconComponent, CloudMenuComponent, CursorReadoutComponent, CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

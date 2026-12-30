@@ -1,0 +1,86 @@
+@if (available && ready()) {
+  <div class="cloud">
+    @if (!signedIn()) {
+      <button class="pill" (click)="signIn()" title="Sign in to save your work to the cloud">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 9.5 4.25 4.25 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /></svg>
+        <span class="label">Sign in</span>
+      </button>
+    } @else {
+      @if (cloud.working(); as working) {
+        <span class="pill static" role="status"><span class="spinner" aria-hidden="true"></span><span class="label">{{ working }}</span></span>
+      } @else if (status() === 'local') {
+        <button class="pill accent" (click)="saveToCloud()" title="Save this image as a cloud project">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 9.5 4.25 4.25 0 0 0 7 18zM12 15V10m0 0-2.5 2.5M12 10l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <span class="label">Save to cloud</span>
+        </button>
+      } @else if (status()) {
+        <button class="pill" [class.tone-warn]="tone() === 'warn'" [class.tone-bad]="tone() === 'bad'" [class.open]="panel() === 'cloud'" (click)="toggle('cloud')"
+          [attr.aria-expanded]="panel() === 'cloud'" aria-haspopup="dialog" [title]="statusText()">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="label">{{ statusText() }}</span>
+        </button>
+      }
+
+      <button class="avatar" [class.open]="panel() === 'account'" (click)="toggle('account')" [attr.aria-expanded]="panel() === 'account'"
+        aria-haspopup="menu" [title]="email()">{{ initial() }}</button>
+    }
+
+    @if (panel() === 'account') {
+      <div class="pop menu" role="menu">
+        <div class="who">{{ email() }}</div>
+        <button role="menuitem" (click)="openProjects()">My projects</button>
+        <button role="menuitem" class="danger" (click)="signOut()">Sign out</button>
+      </div>
+    }
+
+    @if (panel() === 'cloud') {
+      <div class="pop cloud-panel" role="dialog" aria-label="Cloud save">
+        <div class="row">
+          <strong>{{ statusText() }}</strong>
+          @if (savedAgo()) { <span class="muted">· {{ savedAgo() }}</span> }
+        </div>
+
+        @if (status() === 'conflict') {
+          <p class="note bad">This project was changed in another tab or by a collaborator.</p>
+          <div class="btns">
+            <button class="btn" (click)="resolve(false)">Load their version</button>
+            <button class="btn primary" (click)="resolve(true)">Keep mine</button>
+          </div>
+        } @else if (status() === 'offline' || status() === 'error') {
+          <p class="note" [class.bad]="status() === 'error'">{{ cloud.lastError()?.message || 'Your changes are kept and will be saved when the connection returns.' }}</p>
+          <div class="btns"><button class="btn" (click)="cloud.retry()">Retry now</button></div>
+        } @else {
+          <p class="note">Changes save automatically. Save a version to keep a named snapshot you can return to.</p>
+        }
+
+        <form class="version-form" (submit)="$event.preventDefault(); saveVersion()">
+          <input class="input" placeholder="Version name (optional)" maxlength="120" aria-label="Version name"
+            [value]="label()" (input)="label.set($any($event.target).value)">
+          <button class="btn primary" type="submit" [disabled]="!!cloud.working() || status() === 'conflict'">Save version</button>
+        </form>
+
+        <h4>Version history</h4>
+        @if (versionsError()) {
+          <p class="note bad">{{ versionsError() }}</p>
+        } @else if (versions() === null) {
+          <p class="muted small">Loading…</p>
+        } @else if (!versions()!.length) {
+          <p class="muted small">No versions yet.</p>
+        } @else {
+          <ul class="versions">
+            @for (v of versions(); track v.id) {
+              <li>
+                <div class="v-text">
+                  <span class="v-title">{{ v.label || ('Version ' + v.version_number) }}</span>
+                  <span class="muted small">{{ kindLabel[v.kind] }} · {{ timeAgo(v.created_at) }}</span>
+                </div>
+                <button class="btn small" (click)="restore(v)" [disabled]="!!cloud.working()">Restore</button>
+              </li>
+            }
+          </ul>
+        }
+        <button class="link" (click)="openProjects()">All projects</button>
+      </div>
+    }
+  </div>
+}

@@ -1,0 +1,36 @@
+// Colour tokens for full pages outside the editor (login, projects). Same values as the editor's palette.
+@mixin page-tokens {
+  --bg: #0f1115;
+  --surface: #16181d;
+  --surface-2: #1d2027;
+  --surface-3: #262a33;
+  --border: #2a2e37;
+  --border-strong: #383d48;
+  --text: #e8eaef;
+  --text-2: #a4aab6;
+  --text-3: #6e7583;
+  --accent: #4f7cff;
+  --accent-hover: #6b91ff;
+  --accent-soft: rgba(79, 124, 255, 0.16);
+  --danger: #f05252;
+  --success: #31c48d;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+
+  @media (prefers-color-scheme: light) {
+    --bg: #f2f3f6;
+    --surface: #ffffff;
+    --surface-2: #f5f6f8;
+    --surface-3: #eaecf0;
+    --border: #e3e5ea;
+    --border-strong: #d1d5dc;
+    --text: #16181d;
+    --text-2: #565d6b;
+    --text-3: #8b919d;
+    --accent: #3d6bff;
+    --accent-hover: #2f5cf0;
+    --accent-soft: rgba(61, 107, 255, 0.12);
+    --shadow: 0 12px 32px rgba(20, 24, 33, 0.14), 0 2px 6px rgba(20, 24, 33, 0.08);
+    color-scheme: light;
+  }
+}
