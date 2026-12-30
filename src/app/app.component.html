@@ -1,53 +1,262 @@
-<div class="container disable">
-  <h2>Easy Image Editor</h2>
+<div class="container" [class.disable]="!imageReady">
+  <div class="header">
+    <h2>Easy Image Editor</h2>
+    <div class="history">
+      <button (click)="undo()" [disabled]="!canUndo || aiBusy" title="Undo (Ctrl+Z)">↶ Undo</button>
+      <button (click)="redo()" [disabled]="!canRedo || aiBusy" title="Redo (Ctrl+Y)">↷ Redo</button>
+    </div>
+  </div>
+
   <div class="wrapper">
-    <div class="editor-panel">
-      <div class="filter">
-        <label class="title">Filters</label>
-        <div class="options">
-          <button *ngFor="let option of filterOptions" [id]="option.id" [class.active]="option.active"
-            (click)="selectFilter(option)">
-            {{ option.name }}
-          </button>
+    <div class="editor-panel" [class.busy]="aiBusy">
+      <div class="tabs">
+        <button *ngFor="let t of tabs" [class.active]="tab === t.id" (click)="setTab(t.id)">{{ t.name }}</button>
+      </div>
+
+      <!-- AI -->
+      <div class="pane" *ngIf="tab === 'ai'">
+        <div class="card">
+          <label class="title">✨ Auto enhance</label>
+          <p class="hint">Fixes exposure, contrast, colour cast and sharpness in one tap.</p>
+          <button class="primary wide" (click)="autoEnhance()">Enhance</button>
         </div>
-        <div class="slider">
-          <div class="filter-info">
-            <p class="name">{{ selectedFilter.name }}</p>
-            <p class="value">{{ filterSlider.value }}%</p>
+
+        <div class="card">
+          <label class="title">AI background</label>
+          <p class="hint">Detects the main subject and replaces or blurs the background.</p>
+          <div class="chips">
+            <button [class.active]="bgMode === 'transparent'" (click)="bgMode = 'transparent'">Remove</button>
+            <button [class.active]="bgMode === 'white'" (click)="bgMode = 'white'">White</button>
+            <button [class.active]="bgMode === 'color'" (click)="bgMode = 'color'">Colour</button>
+            <button [class.active]="bgMode === 'blur'" (click)="bgMode = 'blur'">Portrait blur</button>
           </div>
-          <input type="range" [value]="filterSlider.value" [min]="0" [max]="filterSlider.max" (input)="updateFilter()"
-            [(ngModel)]="filterSlider.value">
+          <label class="inline" *ngIf="bgMode === 'color'">Colour <input type="color" [(ngModel)]="bgColor"></label>
+          <label class="inline" *ngIf="bgMode === 'blur'">Strength {{ bgBlur }}
+            <input type="range" min="2" max="40" [(ngModel)]="bgBlur"></label>
+          <button class="primary wide" (click)="removeBackground()">Apply</button>
+        </div>
+
+        <div class="card">
+          <label class="title">AI magic eraser</label>
+          <p class="hint">Paint over people or objects you want gone, then tap Erase.</p>
+          <button class="wide" [class.active]="tool === 'erase'" (click)="setTool('erase')">
+            {{ tool === 'erase' ? 'Painting… (tap to stop)' : 'Paint area to erase' }}
+          </button>
+          <label class="inline">Brush {{ eraseSize }}px <input type="range" min="8" max="150" [(ngModel)]="eraseSize"></label>
+          <div class="row-btns">
+            <button class="primary" (click)="magicErase()" [disabled]="!eraseStrokes.length">Erase</button>
+            <button (click)="clearErase()" [disabled]="!eraseStrokes.length">Clear</button>
+          </div>
+        </div>
+        <p class="hint">AI runs on your device. The first use downloads the model (cached afterwards); your photo is never uploaded.</p>
+      </div>
+
+      <!-- Filters (presets) -->
+      <div class="pane" *ngIf="tab === 'filters'">
+        <div class="presets">
+          <button *ngFor="let p of presets" class="preset" [class.active]="doc?.state?.preset === p.id" (click)="applyPreset(p)">
+            <img *ngIf="presetThumbs[p.id]" [src]="presetThumbs[p.id]" [alt]="p.name">
+            <span>{{ p.name }}</span>
+          </button>
         </div>
       </div>
-      <div class="filter" style="margin-top: 25px;">
-        <label class="title">Rotate & Flip</label>
-        <div class="options options-icon">
-          <button id="left" (click)="rotateImage('left')">
-            <img src="assets/img/rotate-2.svg" alt="">
+
+      <!-- Adjust -->
+      <div class="pane" *ngIf="tab === 'adjust' && doc">
+        <div class="slider" *ngFor="let f of filters">
+          <div class="filter-info"><p>{{ f.name }}</p><p>{{ doc.state.adjust[f.id] }}{{ f.unit }}</p></div>
+          <input type="range" min="0" [max]="f.max" [value]="doc.state.adjust[f.id]"
+            (input)="setValue('adjust', f.id, $event)" (change)="endSlide()">
+        </div>
+        <div class="slider" *ngFor="let f of proSliders">
+          <div class="filter-info"><p>{{ f.name }}</p><p>{{ doc.state.pro[f.id] }}</p></div>
+          <input type="range" [min]="f.min" [max]="f.max" [value]="doc.state.pro[f.id]"
+            (input)="setValue('pro', f.id, $event)" (change)="endSlide()">
+        </div>
+        <button class="wide" (click)="resetAdjust()">Reset adjustments</button>
+      </div>
+
+      <!-- Crop, rotate, resize -->
+      <div class="pane" *ngIf="tab === 'crop'">
+        <label class="title">Crop</label>
+        <div class="chips">
+          <button *ngFor="let a of aspects" [class.active]="cropAspect === a.value" (click)="cropAspect = a.value; cropRect = null">
+            {{ a.name }}
           </button>
-          <button id="right" (click)="rotateImage('right')">
-            <img src="assets/img/rotate-1.svg" alt="">
+        </div>
+        <p class="hint">Drag on the image to select an area, then Apply (or press Enter).</p>
+        <div class="row-btns">
+          <button class="primary" (click)="applyCrop()" [disabled]="!cropRect">Apply crop</button>
+          <button (click)="cropRect = null; render()" [disabled]="!cropRect">Clear</button>
+        </div>
+
+        <label class="title section">Rotate & Flip</label>
+        <div class="options-icon">
+          <button (click)="rotate(-1)" title="Rotate left"><img src="assets/img/rotate-2.svg" alt="Rotate left"></button>
+          <button (click)="rotate(1)" title="Rotate right"><img src="assets/img/rotate-1.svg" alt="Rotate right"></button>
+          <button (click)="flip('h')" title="Flip horizontal"><img src="assets/img/flip1.svg" alt="Flip horizontal"></button>
+          <button (click)="flip('v')" title="Flip vertical"><img src="assets/img/flip2.svg" alt="Flip vertical"></button>
+        </div>
+
+        <label class="title section">Resize</label>
+        <div class="resize">
+          <input type="number" min="1" [(ngModel)]="resizeWidth">
+          <span>× {{ resizeHeight }} px</span>
+          <button (click)="applyResize()">Apply</button>
+        </div>
+      </div>
+
+      <!-- Draw, shapes, mosaic -->
+      <div class="pane" *ngIf="tab === 'draw'">
+        <div class="chips">
+          <button [class.active]="tool === 'draw'" (click)="setTool('draw')">Brush</button>
+          <button [class.active]="tool === 'shape'" (click)="setTool('shape')">Shapes</button>
+          <button [class.active]="tool === 'mosaic'" (click)="setTool('mosaic')">Mosaic</button>
+        </div>
+
+        <ng-container *ngIf="tool === 'shape'">
+          <div class="chips">
+            <button *ngFor="let s of shapes" [class.active]="shapeKind === s.id" (click)="shapeKind = s.id">{{ s.name }}</button>
+          </div>
+          <label class="inline"><input type="checkbox" [(ngModel)]="shapeFill"> Filled</label>
+        </ng-container>
+
+        <ng-container *ngIf="tool === 'draw' || tool === 'shape'">
+          <label class="inline">Colour <input type="color" [(ngModel)]="brushColor"></label>
+          <label class="inline">Size {{ brushSize }}px <input type="range" min="1" max="60" [(ngModel)]="brushSize"></label>
+          <p class="hint">{{ tool === 'draw' ? 'Draw freehand on the image.' : 'Drag on the image to draw a shape.' }}</p>
+        </ng-container>
+
+        <ng-container *ngIf="tool === 'mosaic'">
+          <div class="chips">
+            <button [class.active]="mosaicMode === 'pixelate'" (click)="mosaicMode = 'pixelate'">Pixelate</button>
+            <button [class.active]="mosaicMode === 'blur'" (click)="mosaicMode = 'blur'">Blur</button>
+          </div>
+          <label class="inline">Brush {{ mosaicSize }}px <input type="range" min="8" max="120" [(ngModel)]="mosaicSize"></label>
+          <p class="hint">Paint over faces, number plates or private info.</p>
+        </ng-container>
+
+        <p class="hint" *ngIf="tool === 'none'">Pick a tool above. With no tool selected, tap a shape to select and move it.</p>
+      </div>
+
+      <!-- Text & stickers -->
+      <div class="pane" *ngIf="tab === 'text'">
+        <div class="chips">
+          <button [class.active]="tool === 'text'" (click)="setTool('text')">Text</button>
+          <button [class.active]="tool === 'sticker'" (click)="setTool('sticker')">Stickers</button>
+        </div>
+
+        <ng-container *ngIf="tool === 'text'">
+          <input type="text" class="text-field" [(ngModel)]="textValue" placeholder="Type your text">
+          <label class="inline">Colour <input type="color" [(ngModel)]="textColor"></label>
+          <label class="inline">Size {{ textSize }}px <input type="range" min="10" max="200" [(ngModel)]="textSize"></label>
+          <p class="hint">Click on the image to place the text.</p>
+        </ng-container>
+
+        <ng-container *ngIf="tool === 'sticker'">
+          <div class="stickers">
+            <button *ngFor="let s of stickers" [class.active]="sticker === s" (click)="sticker = s">{{ s }}</button>
+          </div>
+          <label class="inline">Size {{ stickerSize }}px <input type="range" min="20" max="300" [(ngModel)]="stickerSize"></label>
+          <p class="hint">Click on the image to place the sticker.</p>
+        </ng-container>
+
+        <p class="hint" *ngIf="tool === 'none'">Pick Text or Stickers. With no tool selected, tap an item to select and move it.</p>
+      </div>
+
+      <!-- Frames -->
+      <div class="pane" *ngIf="tab === 'frames' && doc">
+        <div class="chips">
+          <button *ngFor="let f of frameStyles" [class.active]="doc.state.frame.style === f.id" (click)="setFrame(f.id)">
+            {{ f.name }}
           </button>
-          <button id="horizontal" (click)="flipImage('horizontal')">
-            <img src="assets/img/flip1.svg" alt="">
-          </button>
-          <button id="vertical" (click)="flipImage('vertical')">
-            <img src="assets/img/flip2.svg" alt="">
-          </button>
+        </div>
+        <label class="inline" *ngIf="doc.state.frame.style === 'color'">Colour
+          <input type="color" [ngModel]="doc.state.frame.color" (change)="setFrameColor($any($event.target).value)">
+        </label>
+      </div>
+
+      <!-- Selected item -->
+      <div class="card selected-card" *ngIf="selectedItem && tool !== 'crop'">
+        <label class="title">Selected {{ selectedItem.kind }}</label>
+        <p class="hint">Drag it on the image to move.</p>
+        <div class="row-btns">
+          <button (click)="resizeSelected(1 / 1.2)">Smaller</button>
+          <button (click)="resizeSelected(1.2)">Bigger</button>
+          <input *ngIf="selectedItem.kind !== 'sticker'" type="color" [value]="selectedItem.color"
+            (change)="recolorSelected($any($event.target).value)" title="Colour">
+          <button class="danger" (click)="deleteSelected()">Delete</button>
         </div>
       </div>
     </div>
-    <div class="preview-img">
-      <img (click)="!imageSelected ? chooseImage() : noAction()" #previewImg
-        src="https://ajay-dhangar.github.io/Image-Editor/image-placeholder.svg" alt="preview-img">
+
+    <div class="preview-area">
+      <div class="thumbs" *ngIf="docs.length > 1">
+        <div class="thumb" *ngFor="let d of docs; let i = index" [class.active]="i === current" (click)="!aiBusy && selectDoc(i)">
+          <img [src]="d.state.src" [alt]="d.name">
+          <button class="remove" (click)="removeDoc(i, $event)" [disabled]="aiBusy" title="Remove">×</button>
+        </div>
+      </div>
+
+      <div class="stage" #stage [class.drag-over]="dragOver" (dragover)="onDragOver($event)"
+        (dragleave)="dragOver = false" (drop)="onDrop($event)" (wheel)="onWheel($event)">
+        <div class="drop-zone" *ngIf="!doc" (click)="openPicker()">
+          <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" />
+          </svg>
+          <p><strong>Click to choose</strong>, drag & drop, or paste (Ctrl+V) an image</p>
+          <div class="url-row" (click)="$event.stopPropagation()">
+            <input type="url" [(ngModel)]="urlInput" placeholder="…or paste an image URL" (keydown.enter)="loadFromUrl()">
+            <button (click)="loadFromUrl()">Load</button>
+          </div>
+        </div>
+        <canvas #canvas *ngIf="doc" [class]="'tool-' + tool" (pointerdown)="onPointerDown($event)"
+          (pointermove)="onPointerMove($event)" (pointerup)="onPointerUp()" (pointercancel)="onPointerUp()"></canvas>
+        <div class="spinner" *ngIf="loading || aiBusy">
+          <span></span>
+          <p *ngIf="aiStatus">{{ aiStatus }}</p>
+        </div>
+      </div>
+
+      <div class="preview-bar" *ngIf="doc">
+        <div class="info" *ngIf="imageReady">
+          <span title="{{ doc.name }}">{{ doc.name }}</span>
+          <span>{{ originalSize.w }}×{{ originalSize.h }}</span>
+          <span>{{ formatBytes(doc.size) }}</span>
+          <span>Output: {{ outputSize.w }}×{{ outputSize.h }}</span>
+        </div>
+        <div class="zoom">
+          <button (click)="setZoom(zoom / 1.25)" title="Zoom out (-)">−</button>
+          <button class="zoom-value" (click)="setZoom(1)" title="Fit (0)">{{ zoom * 100 | number: '1.0-0' }}%</button>
+          <button (click)="setZoom(zoom * 1.25)" title="Zoom in (+)">+</button>
+        </div>
+      </div>
+      <p class="error" *ngIf="error">{{ error }}</p>
     </div>
   </div>
+
   <div class="controls">
-    <button class="reset-filter" (click)="resetFilter()">Reset Filters</button>
+    <button class="reset-filter" (click)="resetAll()" [disabled]="aiBusy">Reset All</button>
+    <div class="export">
+      <input type="text" class="name-field" [(ngModel)]="fileName" title="File name">
+      <select [(ngModel)]="format" title="Format">
+        <option value="image/png">PNG</option>
+        <option value="image/jpeg">JPG</option>
+        <option value="image/webp">WebP</option>
+      </select>
+      <label class="quality" *ngIf="format !== 'image/png'">
+        Quality {{ quality }}%
+        <input type="range" min="10" max="100" [(ngModel)]="quality">
+      </label>
+    </div>
     <div class="row">
-      <input type="file" class="file-input" accept="image/*" hidden (change)="loadImage($event)">
-      <button class="choose-img" (click)="chooseImage()">Choose Image</button>
-      <button class="save-img" (click)="saveImage()">Save Image</button>
+      <input type="file" #fileInput accept="image/*" multiple hidden (change)="onFileInput($event)">
+      <button class="choose-img" (click)="openPicker()" title="Ctrl+O">Choose Image</button>
+      <button class="save-img" (click)="saveImage()" [disabled]="aiBusy" title="Ctrl+S">Save Image</button>
     </div>
   </div>
+
+  <p class="shortcuts">
+    Shortcuts: Ctrl+Z undo · Ctrl+Y redo · Ctrl+S save · Ctrl+O open · Enter apply crop · Delete remove selected · Esc cancel · +/−/0 zoom · Ctrl+scroll zoom
+  </p>
 </div>
