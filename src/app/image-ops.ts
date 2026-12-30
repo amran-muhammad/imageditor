@@ -58,7 +58,13 @@ export function hasPro(p: Pro): boolean {
   return (Object.keys(p) as (keyof Pro)[]).some(k => p[k] !== 0);
 }
 
-export function applyPro(ctx: CanvasRenderingContext2D, w: number, h: number, p: Pro) {
+/**
+ * `k` is canvas px per output px (1 for export, < 1 for a downscaled preview). Grain and sharpening
+ * act per pixel, so at full size they are averaged away when the result is viewed smaller: about
+ * 1/k² pixels blend into one, and the visible noise and edge contrast shrink by a factor of k. The
+ * preview scales both by k so it shows what the export looks like at the same viewing size.
+ */
+export function applyPro(ctx: CanvasRenderingContext2D, w: number, h: number, p: Pro, k = 1) {
   if (!hasPro(p) || !w || !h) return;
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
@@ -67,7 +73,8 @@ export function applyPro(ctx: CanvasRenderingContext2D, w: number, h: number, p:
   const hi = (p.highlights / 100) * 90;
   const sh = (p.shadows / 100) * 90;
   const fade = p.fade / 100;
-  const grain = (p.grain / 100) * 60;
+  const scale = Math.min(1, Math.max(0, k));
+  const grain = (p.grain / 100) * 60 * scale;
   const vig = (p.vignette / 100) * 0.85;
   const cx = w / 2, cy = h / 2, maxD = Math.hypot(cx, cy);
 
@@ -99,7 +106,7 @@ export function applyPro(ctx: CanvasRenderingContext2D, w: number, h: number, p:
       d[i] = r; d[i + 1] = g; d[i + 2] = b;
     }
   }
-  if (p.sharpness) sharpen(d, w, h, (p.sharpness / 100) * 1.4);
+  if (p.sharpness) sharpen(d, w, h, (p.sharpness / 100) * 1.4 * scale);
   ctx.putImageData(img, 0, 0);
 }
 

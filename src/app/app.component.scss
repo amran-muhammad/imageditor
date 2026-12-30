@@ -92,7 +92,7 @@ kbd {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   min-width: 0;
-  z-index: 20;
+  z-index: 70;
 }
 
 .brand {
@@ -321,10 +321,18 @@ kbd {
   padding: 8px 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
-  overflow-y: auto;
-  overflow-x: visible;
   z-index: 10;
   scrollbar-width: none;
+}
+
+@media (max-height: 700px) {
+  .app:not(.phone) .rail {
+    gap: 1px;
+    overflow-y: auto;
+
+    .rail-btn { width: 34px; height: 34px; }
+    .rail-sep { margin: 3px 0; }
+  }
 }
 
 .rail-btn {
@@ -372,6 +380,9 @@ kbd {
 
   &.left { border-right: 1px solid var(--border); }
   &.right { border-left: 1px solid var(--border); }
+
+  // While AI or a crop is being applied the panels are `inert`; show that they're unavailable.
+  &.locked { opacity: 0.55; transition: opacity 0.2s var(--ease); }
 
   &.drop-target {
     box-shadow: inset 0 0 0 2px var(--accent);
@@ -1027,6 +1038,19 @@ label.num { gap: 0; }
   &:last-child { border-bottom: 0; padding-bottom: 0; }
 }
 
+// Unstyled grouping used to disable a block of controls at once (e.g. a locked layer's fields).
+fieldset.plain {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  &:disabled { opacity: 0.5; }
+}
+
 .group-title {
   font-size: 10.5px;
   font-weight: 600;
@@ -1133,6 +1157,23 @@ label.num { gap: 0; }
   flex-direction: column;
   gap: 1px;
   padding: 6px;
+
+  &.virtual {
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+// Fixed-height viewport for long layer stacks; each row is 36px + 1px gap = LAYER_ROW_PX.
+.layer-viewport {
+  height: min(60vh, 480px);
+  flex-shrink: 0;
+
+  .layer-row { margin-bottom: 1px; }
+}
+
+.layer-row.drop-before {
+  box-shadow: inset 0 3px 0 var(--accent);
 }
 
 .layer-row {
@@ -1418,6 +1459,8 @@ label.num { gap: 0; }
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow);
   animation: slide-in-right 0.25s var(--ease);
+
+  &.locked { opacity: 0.55; }
 }
 
 .sheet-head {

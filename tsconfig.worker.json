@@ -7,7 +7,13 @@
       "es2022",
       "webworker"
     ],
-    "types": []
+    "types": [],
+    // onnxruntime-web's package "exports" has no "types" condition, so bundler resolution can't
+    // find its typings (TS7016 under the Karma builder). Point type-checking at its types.d.ts;
+    // bundling is unaffected and still resolves the real runtime files.
+    "paths": {
+      "onnxruntime-web": ["./node_modules/onnxruntime-web/types.d.ts"]
+    }
   },
   "include": [
     "src/**/*.worker.ts"

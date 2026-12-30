@@ -35,13 +35,13 @@
 
     <div class="toolbar-center">
       <div class="btn-group">
-        <button class="icon-btn" (click)="undo()" [disabled]="!canUndo || aiBusy" data-tip="Undo (Ctrl+Z)"><app-icon name="undo" /></button>
-        <button class="icon-btn" (click)="redo()" [disabled]="!canRedo || aiBusy" data-tip="Redo (Ctrl+Y)"><app-icon name="redo" /></button>
+        <button class="icon-btn" (click)="undo()" [disabled]="!canUndo || busy" data-tip="Undo (Ctrl+Z)"><app-icon name="undo" /></button>
+        <button class="icon-btn" (click)="redo()" [disabled]="!canRedo || busy" data-tip="Redo (Ctrl+Y)"><app-icon name="redo" /></button>
       </div>
       @if (!phone) {
         <div class="btn-group zoom-group">
           <button class="icon-btn" (click)="zoomBy(0.8)" [disabled]="!imageReady" data-tip="Zoom out (−)"><app-icon name="zoom-out" /></button>
-          <button class="zoom-value" (click)="zoomFit()" [disabled]="!imageReady" data-tip="Fit to screen (0)">{{ imageReady ? zoomPct + '%' : '—' }}</button>
+          <button class="zoom-value" (click)="zoomFit()" [disabled]="!imageReady" data-tip="Fit to screen (0)">{{ imageReady ? zoomPct() + '%' : '—' }}</button>
           <button class="icon-btn" (click)="zoomBy(1.25)" [disabled]="!imageReady" data-tip="Zoom in (+)"><app-icon name="zoom-in" /></button>
         </div>
       }
@@ -64,7 +64,7 @@
         [attr.data-tip]="layout.theme === 'dark' ? 'Light theme' : 'Dark theme'">
         <app-icon [name]="layout.theme === 'dark' ? 'sun' : 'moon'" />
       </button>
-      <button class="btn primary export-btn" (click)="openDialog('export')" [disabled]="!imageReady || aiBusy">
+      <button class="btn primary export-btn" (click)="openDialog('export')" [disabled]="!imageReady || busy">
         <app-icon name="download" [size]="16" /><span>Export</span>
       </button>
     </div>
@@ -94,13 +94,13 @@
         <div class="doc-tabs" role="tablist">
           @for (d of docs; track d.id; let i = $index) {
             <div class="doc-tab" role="tab" [class.active]="i === current" [attr.aria-selected]="i === current" (click)="selectDoc(i)">
-              <img [src]="d.state.src" alt="">
+              <img [src]="thumb(d.state.src)" alt="" loading="lazy" decoding="async">
               <span class="doc-name" [title]="d.name">{{ d.name }}</span>
               @if (d.past.length) { <span class="dirty" title="Edited"></span> }
               <button class="icon-btn xs" (click)="closeDoc(i, $event)" aria-label="Close image"><app-icon name="close" [size]="12" /></button>
             </div>
           }
-          <button class="icon-btn add-doc" (click)="openPicker()" data-tip="Open image (Ctrl+O)"><app-icon name="plus" [size]="16" /></button>
+          <button class="icon-btn add-doc" (click)="openPicker()" title="Open image (Ctrl+O)" aria-label="Open image"><app-icon name="plus" [size]="16" /></button>
         </div>
       }
 
@@ -129,16 +129,19 @@
             </div>
           </div>
         } @else {
-          <canvas #canvas [class]="'tool-' + tool" (pointerdown)="onPointerDown($event)" (pointermove)="onPointerMove($event)"
+          <canvas #canvas [class]="'tool-' + tool" (pointerdown)="onPointerDown($event)"
             (pointerup)="onPointerUp()" (pointercancel)="onPointerUp()" (pointerleave)="onPointerLeave()"
             (contextmenu)="onCanvasContextMenu($event)"></canvas>
         }
       </div>
-        @if (loading || aiBusy) {
+        @if (loading || busy) {
           <div class="busy">
             <div class="busy-card">
               <span class="spinner"></span>
-              <span>{{ aiStatus || 'Loading…' }}</span>
+              <span>{{ aiStatus() || (baking ? 'Applying…' : 'Loading…') }}</span>
+              @if (aiBusy && !baking) {
+                <button class="btn sm" (click)="cancelAi()">Cancel</button>
+              }
             </div>
           </div>
         }
@@ -148,7 +151,7 @@
             <button class="btn sm" (click)="cropRect = null; render()">Cancel</button>
           </div>
         }
-        @if (mode === 'erase' && eraseStrokes.length && imageReady && !aiBusy) {
+        @if (mode === 'erase' && eraseStrokes.length && imageReady && !busy) {
           <div class="floating-bar">
             <button class="btn primary sm" (click)="magicErase()"><app-icon name="eraser" [size]="14" /> Erase</button>
             <button class="btn sm" (click)="clearErase()">Clear</button>
@@ -165,13 +168,13 @@
         </div>
         <div class="status-right">
           @if (imageReady) {
-            @if (cursor && !phone) { <span class="mono">X {{ cursor.x }} Y {{ cursor.y }}</span> }
+            @if (!phone) { <app-cursor-readout [pos]="cursor" /> }
             <span class="mono">{{ outputSize.w }} × {{ outputSize.h }}</span>
             @if (!phone) { <span>{{ formatBytes(doc!.size) }}</span> }
             @if (phone) {
               <div class="btn-group">
                 <button class="icon-btn xs" (click)="zoomBy(0.8)" aria-label="Zoom out"><app-icon name="minus" [size]="14" /></button>
-                <button class="zoom-value xs" (click)="zoomFit()">{{ zoomPct }}%</button>
+                <button class="zoom-value xs" (click)="zoomFit()">{{ zoomPct() }}%</button>
                 <button class="icon-btn xs" (click)="zoomBy(1.25)" aria-label="Zoom in"><app-icon name="plus" [size]="14" /></button>
               </div>
             }
@@ -187,7 +190,8 @@
 
   <!-- ===================== Compact sheet ===================== -->
   @if (compact && sheet) {
-    <section class="sheet" role="dialog" [attr.aria-label]="panelMeta[sheet].title">
+    <section class="sheet" role="dialog" [attr.aria-label]="panelMeta[sheet].title"
+      [class.locked]="busy" [attr.inert]="busy ? '' : null">
       <header class="sheet-head">
         <div class="sheet-tabs">
           @for (id of panelIds; track id) {
@@ -265,7 +269,7 @@
   }
 
   <div class="toasts" aria-live="polite">
-    @for (t of toasts; track t.id) {
+    @for (t of toasts(); track t.id) {
       <div class="toast" [class]="'toast ' + t.kind" (click)="dismissToast(t.id)">
         <app-icon [name]="t.kind === 'error' ? 'info' : t.kind === 'success' ? 'check' : 'info'" [size]="16" />
         <span>{{ t.text }}</span>
@@ -299,6 +303,7 @@
 <ng-template #dockTpl let-side>
   <aside class="dock" [class.left]="side === 'left'" [class.right]="side === 'right'"
     [class.drop-target]="panelDrag && dropHint?.side === side"
+    [class.locked]="busy" [attr.inert]="busy ? '' : null"
     [style.width.px]="dockWidth(side)"
     (dragover)="onDockDragOver($event, side)" (drop)="onDockDrop($event, side)">
     @for (p of dockPanels(side); track p.id; let i = $index, last = $last) {
@@ -453,7 +458,7 @@
               <div class="group">
                 <label class="field"><span>Brush <b>{{ eraseSize }}px</b></span><input type="range" min="8" max="150" [(ngModel)]="eraseSize"></label>
                 <div class="btn-row">
-                  <button class="btn primary sm" (click)="magicErase()" [disabled]="!eraseStrokes.length || aiBusy"><app-icon name="eraser" [size]="14" /> Erase</button>
+                  <button class="btn primary sm" (click)="magicErase()" [disabled]="!eraseStrokes.length || busy"><app-icon name="eraser" [size]="14" /> Erase</button>
                   <button class="btn sm" (click)="clearErase()" [disabled]="!eraseStrokes.length">Clear</button>
                 </div>
                 <p class="muted small">The first use downloads the eraser model (about 28 MB). It is cached afterwards.</p>
@@ -503,7 +508,7 @@
                 </div>
                 @if (bgMode === 'color') { <label class="field row"><span>Colour</span><input type="color" [(ngModel)]="bgColor"></label> }
                 @if (bgMode === 'blur') { <label class="field"><span>Strength <b>{{ bgBlur }}</b></span><input type="range" min="2" max="40" [(ngModel)]="bgBlur"></label> }
-                <button class="btn primary sm block" (click)="removeBackground()" [disabled]="aiBusy">Apply</button>
+                <button class="btn primary sm block" (click)="removeBackground()" [disabled]="busy">Apply</button>
               </div>
               <div class="ai-card">
                 <div class="ai-head"><app-icon name="eraser" /><div><h4>Magic eraser</h4><p class="muted small">Paint over people or objects to remove them.</p></div></div>
@@ -535,17 +540,19 @@
         @if (layer; as l) {
           <div class="group">
             <div class="group-title">Layer · {{ l.name }}</div>
+            @if (l.locked) { <p class="muted small">Locked. Unlock it to change or delete it.</p> }
+            <fieldset class="plain" [disabled]="l.locked">
             @if (isLabelLayer(l) && l.kind === 'text') {
               <label class="field"><span>Text</span><input class="input" [value]="l.text" (change)="setLayerText($any($event.target).value)"></label>
             }
             @if (layerPos(l); as pos) {
               <div class="num-grid">
-                <label class="num"><span>X</span><input class="input" type="number" [value]="pos.x | number: '1.0-0'" (change)="setLayerProp('x', $event, 'Move ' + l.name)"></label>
-                <label class="num"><span>Y</span><input class="input" type="number" [value]="pos.y | number: '1.0-0'" (change)="setLayerProp('y', $event, 'Move ' + l.name)"></label>
+                <label class="num"><span>X</span><input class="input" type="number" [value]="round(pos.x)" (change)="setLayerProp('x', $event, 'Move ' + l.name)"></label>
+                <label class="num"><span>Y</span><input class="input" type="number" [value]="round(pos.y)" (change)="setLayerProp('y', $event, 'Move ' + l.name)"></label>
               </div>
             }
             <label class="num"><span>{{ layerSize(l).prop === 'size' ? 'Size' : 'Stroke' }}</span>
-              <input class="input" type="number" min="1" [value]="layerSize(l).value | number: '1.0-0'"
+              <input class="input" type="number" min="1" [value]="round(layerSize(l).value)"
                 (change)="setLayerProp(layerSize(l).prop, $event, 'Resize ' + l.name)">
             </label>
             @if (hasColor(l)) {
@@ -562,6 +569,7 @@
                 @for (b of blends; track b.id) { <option [value]="b.id">{{ b.name }}</option> }
               </select>
             </label>
+            </fieldset>
             <div class="btn-row">
               <button class="btn sm" (click)="toggleVisible(l.id)"><app-icon [name]="l.visible ? 'eye-off' : 'eye'" [size]="14" /> {{ l.visible ? 'Hide' : 'Show' }}</button>
               <button class="btn sm" (click)="toggleLock(l.id)"><app-icon [name]="l.locked ? 'unlock' : 'lock'" [size]="14" /> {{ l.locked ? 'Unlock' : 'Lock' }}</button>
@@ -575,37 +583,57 @@
 
     <!-- ---------- Layers ---------- -->
     @case ('layers') {
-      <div class="layers" (dragover)="$event.preventDefault()" (drop)="onLayerDrop($event)">
-        @for (l of layersTopDown; track l.id; let i = $index) {
-          @if (layerDrag && layerDropBefore === i) { <div class="drop-line"></div> }
-          <div class="layer-row" [class.selected]="l.id === selectedId" [class.hidden-layer]="!l.visible" [class.dragging]="layerDrag === l.id"
-            draggable="true" (dragstart)="onLayerDragStart($event, l.id)" (dragend)="layerDrag = 0; layerDropBefore = -1"
-            (dragover)="onLayerDragOver($event, i)" (click)="selectLayer(l.id)" (dblclick)="startRename(l.id)"
-            (contextmenu)="onLayerContextMenu($event, l.id)">
-            <span class="layer-thumb">
-              @if (l.kind === 'sticker' && isLabelLayer(l)) { <span class="emoji">{{ l.text }}</span> }
-              @else { <app-icon [name]="layerIcon(l)" [size]="14" /> }
-            </span>
-            @if (editingLayer === l.id) {
-              <input class="input layer-rename" [value]="l.name" (click)="$event.stopPropagation()"
-                (keydown.enter)="renameLayer(l.id, $any($event.target).value)" (keydown.escape)="editingLayer = 0"
-                (blur)="renameLayer(l.id, $any($event.target).value)">
-            } @else {
-              <span class="layer-name">{{ l.name }}</span>
-            }
-            @if (l.opacity < 100) { <span class="layer-badge">{{ l.opacity }}%</span> }
-            <button class="icon-btn xs" [class.dim]="l.visible" (click)="toggleVisible(l.id, $event)" [attr.aria-label]="l.visible ? 'Hide' : 'Show'">
-              <app-icon [name]="l.visible ? 'eye' : 'eye-off'" [size]="14" />
-            </button>
-            <button class="icon-btn xs" [class.dim]="!l.locked" (click)="toggleLock(l.id, $event)" [attr.aria-label]="l.locked ? 'Unlock' : 'Lock'">
-              <app-icon [name]="l.locked ? 'lock' : 'unlock'" [size]="14" />
-            </button>
-          </div>
+      <!-- One row template, shared by the plain list and the virtual-scroll list.
+           The drop indicator is a row class (not an extra element) so every row keeps a fixed height. -->
+      <ng-template #layerRow let-l let-i="i">
+        <div class="layer-row" [class.selected]="l.id === selectedId" [class.hidden-layer]="!l.visible" [class.dragging]="layerDrag === l.id"
+          [class.drop-before]="layerDrag && layerDropBefore === i"
+          draggable="true" (dragstart)="onLayerDragStart($event, l.id)" (dragend)="layerDrag = 0; layerDropBefore = -1"
+          (dragover)="onLayerDragOver($event, i)" (click)="selectLayer(l.id)" (dblclick)="startRename(l.id)"
+          (contextmenu)="onLayerContextMenu($event, l.id)">
+          <span class="layer-thumb">
+            @if (l.kind === 'sticker' && isLabelLayer(l)) { <span class="emoji">{{ l.text }}</span> }
+            @else { <app-icon [name]="layerIcon(l)" [size]="14" /> }
+          </span>
+          @if (editingLayer === l.id) {
+            <input class="input layer-rename" [value]="l.name" (click)="$event.stopPropagation()"
+              (keydown.enter)="renameLayer(l.id, $any($event.target).value)" (keydown.escape)="cancelRename()"
+              (blur)="renameLayer(l.id, $any($event.target).value)">
+          } @else {
+            <span class="layer-name">{{ l.name }}</span>
+          }
+          @if (l.opacity < 100) { <span class="layer-badge">{{ l.opacity }}%</span> }
+          <button class="icon-btn xs" [class.dim]="l.visible" (click)="toggleVisible(l.id, $event)" [attr.aria-label]="l.visible ? 'Hide' : 'Show'">
+            <app-icon [name]="l.visible ? 'eye' : 'eye-off'" [size]="14" />
+          </button>
+          <button class="icon-btn xs" [class.dim]="!l.locked" (click)="toggleLock(l.id, $event)" [attr.aria-label]="l.locked ? 'Unlock' : 'Lock'">
+            <app-icon [name]="l.locked ? 'lock' : 'unlock'" [size]="14" />
+          </button>
+        </div>
+      </ng-template>
+
+      <div class="layers" [class.virtual]="layersTopDown.length > virtualLayersAt" (dragover)="$event.preventDefault()" (drop)="onLayerDrop($event)">
+        @if (layersTopDown.length > virtualLayersAt) {
+          <!-- Long stacks (e.g. many brush strokes): only the visible rows exist in the DOM.
+               @defer keeps @angular/cdk/scrolling out of the main bundle until a stack is this long. -->
+          @defer (on immediate) {
+            <cdk-virtual-scroll-viewport class="layer-viewport" [itemSize]="layerRowPx" minBufferPx="200" maxBufferPx="400">
+              <ng-container *cdkVirtualFor="let l of layersTopDown; let i = index; trackBy: trackLayer">
+                <ng-container *ngTemplateOutlet="layerRow; context: { $implicit: l, i: i }" />
+              </ng-container>
+            </cdk-virtual-scroll-viewport>
+          } @placeholder {
+            <div class="layer-viewport"></div>
+          }
+        } @else {
+          @for (l of layersTopDown; track l.id; let i = $index) {
+            <ng-container *ngTemplateOutlet="layerRow; context: { $implicit: l, i: i }" />
+          }
         }
         @if (layerDrag && layerDropBefore === layersTopDown.length) { <div class="drop-line"></div> }
         @if (doc) {
           <div class="layer-row background" (click)="deselect()">
-            <span class="layer-thumb"><img [src]="doc.state.src" alt=""></span>
+            <span class="layer-thumb"><img [src]="thumb(doc.state.src)" alt="" decoding="async"></span>
             <span class="layer-name">Background</span>
             <app-icon class="dim" name="lock" [size]="14" />
           </div>
@@ -618,7 +646,7 @@
         <button class="icon-btn sm" (click)="arrangeLayer(1)" [disabled]="!layer" data-tip="Bring forward"><app-icon name="arrow-up" [size]="15" /></button>
         <button class="icon-btn sm" (click)="arrangeLayer(-1)" [disabled]="!layer" data-tip="Send backward"><app-icon name="arrow-down" [size]="15" /></button>
         <span class="grow"></span>
-        <button class="icon-btn sm danger" (click)="deleteLayer()" [disabled]="!layer" data-tip="Delete"><app-icon name="trash" [size]="15" /></button>
+        <button class="icon-btn sm danger" (click)="deleteLayer()" [disabled]="!layer || layer.locked" [attr.data-tip]="layer?.locked ? 'Locked' : 'Delete'"><app-icon name="trash" [size]="15" /></button>
       </div>
     }
 
@@ -655,7 +683,7 @@
             <div class="asset-grid images">
               @for (d of docs; track d.id; let i = $index) {
                 <div class="asset-img" [class.active]="i === current" (click)="selectDoc(i)" [title]="d.name">
-                  <img [src]="d.state.src" alt="">
+                  <img [src]="thumb(d.state.src)" alt="" loading="lazy" decoding="async">
                   <button class="icon-btn xs remove" (click)="closeDoc(i, $event)" aria-label="Close image"><app-icon name="close" [size]="12" /></button>
                 </div>
               }

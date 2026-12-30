@@ -1,5 +1,8 @@
-import { Component, ElementRef, HostListener, NgZone, OnDestroy, ViewChild, inject } from '@angular/core';
-import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import {
+  ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, inject, signal,
+} from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { CdkFixedSizeVirtualScroll, CdkVirtualForOf, CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
 import { FormsModule } from '@angular/forms';
 import {
   Adjust, DEFAULT_ADJUST, DEFAULT_PRO, Frame, FrameStyle, PRESETS, PRO_SLIDERS, Preset, Pro,
@@ -7,62 +10,56 @@ import {
 } from './image-ops';
 import { AiService } from './ai/ai.service';
 import { IconComponent } from './ui/icon.component';
+import { CursorReadoutComponent } from './ui/cursor-readout.component';
 import { DOCK_MAX, DOCK_MIN, DockSide, Layout, PANEL_META, PanelId, PanelState, loadLayout, saveLayout } from './ui/layout';
+import {
+  AssetTab, Blend, BgMode, EditState, Format, ImageDoc, KIND_NAME, INTERACTIVE_MAX_PX,
+  LAYER_ROW_PX, Layer, LayerBase, LabelLayer, MAX_HISTORY, MAX_OUTPUT_PX, MenuItem, Mode,
+  MODE_TOOL, Pt, Rect, ShapeKind, ShapeLayer, Stroke, StrokeLayer, PREVIEW_MAX_PX, THUMB_PX,
+  Toast, Tool, VIRTUAL_LAYERS_AT, isLabel, isStroke,
+} from './models/editor.models';
 
-export type Mode = 'select' | 'hand' | 'crop' | 'brush' | 'shape' | 'mosaic' | 'text' | 'sticker' | 'erase' | 'adjust' | 'filters' | 'ai' | 'frames';
-type Tool = 'none' | 'hand' | 'crop' | 'draw' | 'text' | 'sticker' | 'shape' | 'mosaic' | 'erase';
-type ShapeKind = 'rect' | 'ellipse' | 'arrow' | 'line';
-type BgMode = 'transparent' | 'white' | 'color' | 'blur';
-type Format = 'image/png' | 'image/jpeg' | 'image/webp';
-type Blend = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'soft-light' | 'darken' | 'lighten' | 'difference';
-type AssetTab = 'images' | 'stickers' | 'shapes' | 'frames' | 'filters';
-interface Pt { x: number; y: number; }
-interface Rect { x: number; y: number; w: number; h: number; }
-interface LayerBase { id: number; name: string; visible: boolean; locked: boolean; opacity: number; blend: Blend; }
-interface StrokeLayer extends LayerBase { kind: 'draw' | 'pixelate' | 'blur'; color: string; size: number; points: Pt[]; }
-interface LabelLayer extends LayerBase { kind: 'text' | 'sticker'; text: string; x: number; y: number; color: string; size: number; }
-interface ShapeLayer extends LayerBase { kind: ShapeKind; x1: number; y1: number; x2: number; y2: number; color: string; width: number; fill: boolean; }
-type Layer = StrokeLayer | LabelLayer | ShapeLayer;
-interface Stroke { size: number; points: Pt[]; }
-interface EditState {
-  src: string; label: string; adjust: Adjust; pro: Pro; preset: string; rotate: number; flipH: number; flipV: number;
-  scale: number; layers: Layer[]; nextLayerId: number; frame: Frame;
+// Re-export public surface kept for backward compatibility
+export type { Mode, MenuItem };
+export { LAYER_ROW_PX };
+
+/** 1×1 transparent GIF shown while a thumbnail is being generated. */
+const BLANK_PX = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+
+/**
+ * Conservative cross-browser canvas limits (Chromium/Firefox allow 32767 px per side and about
+ * 268 MP; Safari is stricter). Export, crop and AI render at full size, so images must fit.
+ */
+const MAX_CANVAS_SIDE = 16384;
+const MAX_CANVAS_AREA = 100_000_000;
+export const exceedsCanvasLimit = (w: number, h: number) => Math.max(w, h) > MAX_CANVAS_SIDE || w * h > MAX_CANVAS_AREA;
+
+/** A canvas drag. Fixed at pointer-down so later tool changes can't redirect it to another layer. */
+interface Gesture {
+  tool: Tool;
+  /** Layer being drawn or moved; 0 until a shape has actually been started. */
+  layerId: number;
+  start: Pt;
+  shape?: { kind: ShapeKind; color: string; width: number; fill: boolean };
 }
-interface ImageDoc {
-  id: number; name: string; size: number; originalSrc: string;
-  state: EditState; past: EditState[]; future: EditState[];
-}
-export interface MenuItem {
-  label?: string; icon?: string; shortcut?: string; action?: () => void;
-  disabled?: boolean; danger?: boolean; checked?: boolean; sep?: boolean; header?: boolean;
-}
-interface Toast { id: number; text: string; kind: 'info' | 'error' | 'success'; }
 
-const isLabel = (l: Layer): l is LabelLayer => l.kind === 'text' || l.kind === 'sticker';
-const isStroke = (l: Layer): l is StrokeLayer => l.kind === 'draw' || l.kind === 'pixelate' || l.kind === 'blur';
-
-const MODE_TOOL: Record<Mode, Tool> = {
-  select: 'none', hand: 'hand', crop: 'crop', brush: 'draw', shape: 'shape', mosaic: 'mosaic', text: 'text',
-  sticker: 'sticker', erase: 'erase', adjust: 'none', filters: 'none', ai: 'none', frames: 'none',
-};
-const KIND_NAME: Record<Layer['kind'], string> = {
-  draw: 'Brush', pixelate: 'Pixelate', blur: 'Blur', text: 'Text', sticker: 'Sticker',
-  rect: 'Rectangle', ellipse: 'Ellipse', arrow: 'Arrow', line: 'Line',
-};
-const MAX_HISTORY = 60;
-const MAX_OUTPUT_PX = 10000;
-const PREVIEW_MAX_PX = 1600;
-
+/**
+ * Zoneless + OnPush. Template events refresh the view automatically; state changed after an
+ * `await`, a timer or a browser callback must call `markDirty()` (or live in a signal).
+ */
 @Component({
   selector: 'app-root',
-  imports: [FormsModule, DecimalPipe, NgTemplateOutlet, IconComponent],
+  imports: [FormsModule, NgTemplateOutlet, IconComponent, CursorReadoutComponent, CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AppComponent implements OnDestroy {
   title = 'imageditor';
   private ai = inject(AiService);
-  private zone = inject(NgZone);
+  private cdr = inject(ChangeDetectorRef);
+  readonly layerRowPx = LAYER_ROW_PX;
+  readonly virtualLayersAt = VIRTUAL_LAYERS_AT;
 
   // ---------- Static UI data ----------
 
@@ -152,6 +149,8 @@ export class AppComponent implements OnDestroy {
   docs: ImageDoc[] = [];
   current = -1;
   loading = false;
+  /** Increments per image load; only the latest load may clear `loading`. */
+  private loadSeq = 0;
   dragOver = false;
   urlInput = '';
 
@@ -171,16 +170,22 @@ export class AppComponent implements OnDestroy {
   cropAspect = 0;
   selectedId = 0;
   resizeWidth = 0;
-  zoom = 1;
-  fit = 1;
+  readonly zoom = signal(1);
+  readonly fit = signal(1);
+  readonly zoomPct = computed(() => Math.round(this.fit() * this.zoom() * 100));
   format: Format = 'image/png';
   quality = 92;
   fileName = 'edited-image';
   presetThumbs: Record<string, string> = {};
-  cursor: Pt | null = null;
+  /** Small preview images keyed by full-size blob URL, so tabs and lists never decode full-size photos. */
+  thumbs: Record<string, string> = {};
+  /** Updated on every pointer move; only the status-bar view reads it, so nothing else re-renders. */
+  readonly cursor = signal<Pt | null>(null);
 
   aiBusy = false;
-  aiStatus = '';
+  /** A flattening step (crop, AI result) is encoding/loading; edits must wait for it. */
+  baking = false;
+  readonly aiStatus = signal('');
   bgMode: BgMode = 'transparent';
   bgColor = '#4a90e2';
   bgBlur = 12;
@@ -199,7 +204,7 @@ export class AppComponent implements OnDestroy {
   menuItems: MenuItem[] = [];
   ctxMenu: { x: number; y: number; items: MenuItem[] } | null = null;
   dialog: 'export' | 'url' | 'shortcuts' | null = null;
-  toasts: Toast[] = [];
+  readonly toasts = signal<Toast[]>([]);
   panelDrag: PanelId | null = null;
   dropHint: { side: DockSide; before: PanelId | null } | null = null;
   layerDrag = 0;
@@ -208,15 +213,25 @@ export class AppComponent implements OnDestroy {
   spaceHeld = false;
 
   private img?: HTMLImageElement;
+  /** Source downscaled to preview resolution; drawing it is far cheaper than the full-size photo. */
+  private previewSrc?: ImageBitmap;
   private imgSrc = '';
   private thumbsFor = '';
   private canvas?: HTMLCanvasElement;
   private stageEl?: HTMLDivElement;
   private stageObserver?: ResizeObserver;
+  private fitRaf = 0;
+  private hoverRaf = 0;
+  private hoverEvent?: PointerEvent;
   private matrix = new DOMMatrix();
   private k = 1;
   private raf = 0;
+  /** Image + filters + pro adjustments, re-used while only layers or overlays change. */
+  private baseCache = { key: '', canvas: document.createElement('canvas') };
+  private scratch = [document.createElement('canvas'), document.createElement('canvas'), document.createElement('canvas')];
+  private boxCache = new WeakMap<Layer, { key: string; box: Rect }>();
   private pointerDown = false;
+  private gesture: Gesture | null = null;
   private panning: { x: number; y: number; sl: number; st: number } | null = null;
   private cropStart: Pt | null = null;
   private dragFrom: Pt | null = null;
@@ -229,23 +244,32 @@ export class AppComponent implements OnDestroy {
   private measureCtx = document.createElement('canvas').getContext('2d')!;
   private mqCompact = matchMedia('(max-width: 900px)');
   private mqPhone = matchMedia('(max-width: 600px)');
-  private onMedia = () => this.zone.run(() => {
+  private onMedia = () => {
     this.compact = this.mqCompact.matches;
     this.phone = this.mqPhone.matches;
     if (!this.compact) this.sheet = null;
-  });
+    this.markDirty();
+  };
+  private onCanvasMove = (e: PointerEvent) => this.onPointerMove(e);
 
   @ViewChild('fileInput') fileInput?: ElementRef<HTMLInputElement>;
   @ViewChild('stage') set stageRef(el: ElementRef<HTMLDivElement> | undefined) {
     this.stageObserver?.disconnect();
     this.stageEl = el?.nativeElement;
     if (this.stageEl) {
-      this.stageObserver = new ResizeObserver(() => this.fitToStage());
+      this.stageObserver = new ResizeObserver(() => {
+        if (this.fitRaf) return;
+        this.fitRaf = requestAnimationFrame(() => { this.fitRaf = 0; this.fitToStage(); });
+      });
       this.stageObserver.observe(this.stageEl);
     }
   }
   @ViewChild('canvas') set canvasEl(el: ElementRef<HTMLCanvasElement> | undefined) {
+    // pointermove is attached directly (not via a template binding) so moving the mouse never
+    // triggers change detection; only the `cursor` signal's view updates.
+    this.canvas?.removeEventListener('pointermove', this.onCanvasMove);
     this.canvas = el?.nativeElement;
+    this.canvas?.addEventListener('pointermove', this.onCanvasMove);
     this.render();
   }
 
@@ -257,9 +281,21 @@ export class AppComponent implements OnDestroy {
 
   ngOnDestroy() {
     this.stageObserver?.disconnect();
+    this.canvas?.removeEventListener('pointermove', this.onCanvasMove);
     this.mqCompact.removeEventListener('change', this.onMedia);
     this.mqPhone.removeEventListener('change', this.onMedia);
+    cancelAnimationFrame(this.raf);
+    this.previewSrc?.close();
   }
+
+  private markDirty() { this.cdr.markForCheck(); }
+
+  /**
+   * True while an AI task or a bake is in flight. Every state-changing entry point checks it, so the
+   * async result is never applied on top of (and silently discarding) edits made in the meantime, and
+   * never lands in a different document than the one it started on.
+   */
+  get busy(): boolean { return this.aiBusy || this.baking; }
 
   get tool(): Tool { return this.spaceHeld ? 'hand' : MODE_TOOL[this.mode]; }
   get doc(): ImageDoc | undefined { return this.docs[this.current]; }
@@ -267,8 +303,18 @@ export class AppComponent implements OnDestroy {
   get canRedo(): boolean { return !!this.doc?.future.length; }
   get imageReady(): boolean { return !!this.doc && !!this.img && this.imgSrc === this.doc.state.src; }
   get layer(): Layer | undefined { return this.doc?.state.layers.find(l => l.id === this.selectedId); }
-  get layersTopDown(): Layer[] { return this.doc ? [...this.doc.state.layers].reverse() : []; }
-  get zoomPct(): number { return Math.round(this.fit * this.zoom * 100); }
+  get layersTopDown(): Layer[] {
+    const layers = this.doc?.state.layers;
+    if (!layers) return [];
+    // Every layer edit goes through snapshot(), which bumps `rev`; memoising on it keeps the
+    // reversed list (and the virtual-scroll diff) stable between change-detection passes.
+    if (this.topDownCache.src !== layers || this.topDownCache.rev !== this.rev) {
+      this.topDownCache = { src: layers, rev: this.rev, list: [...layers].reverse() };
+    }
+    return this.topDownCache.list;
+  }
+  private rev = 0;
+  private topDownCache: { src: Layer[] | null; rev: number; list: Layer[] } = { src: null, rev: -1, list: [] };
   get modeName(): string { return this.rail.find(r => r?.mode === this.mode)?.name ?? ''; }
   get modeIcon(): string { return this.rail.find(r => r?.mode === this.mode)?.icon ?? 'cursor'; }
 
@@ -326,6 +372,33 @@ export class AppComponent implements OnDestroy {
     if (e.dataTransfer?.files.length) this.addFiles(Array.from(e.dataTransfer.files));
   }
 
+  /** True when any open image has edits. Edits only live in memory, so leaving the page loses them. */
+  get hasUnsavedEdits(): boolean { return this.docs.some(d => d.past.length > 0); }
+
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(e: BeforeUnloadEvent) {
+    if (!this.hasUnsavedEdits) return;
+    e.preventDefault();
+    e.returnValue = ''; // still required by some browsers to show the prompt
+  }
+
+  /**
+   * A file dropped outside the canvas would otherwise make the browser open it and navigate away,
+   * losing every edit. Accept it as a new image instead.
+   */
+  @HostListener('window:dragover', ['$event'])
+  onWindowDragOver(e: DragEvent) {
+    if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  }
+
+  @HostListener('window:drop', ['$event'])
+  onWindowDrop(e: DragEvent) {
+    if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return; // the stage handled it
+    e.preventDefault();
+    this.dragOver = false;
+    if (e.dataTransfer.files.length) this.addFiles(Array.from(e.dataTransfer.files));
+  }
+
   @HostListener('window:paste', ['$event'])
   onPaste(e: ClipboardEvent) {
     const files = Array.from(e.clipboardData?.files ?? []);
@@ -367,6 +440,7 @@ export class AppComponent implements OnDestroy {
       this.addFiles([new File([blob], name, { type: blob.type })]);
     } catch {
       this.loading = false;
+      this.markDirty();
       this.toast('Could not load that URL. The site may block cross-origin access, or it is not an image.', 'error');
     }
   }
@@ -383,31 +457,91 @@ export class AppComponent implements OnDestroy {
         id: this.nextId++, name: f.name, size: f.size, originalSrc: src,
         state: this.freshState(src, 'Open'), past: [], future: [],
       });
+      this.makeThumb(src, f);
     }
     this.selectDoc(this.docs.length - 1);
+    this.markDirty();
+  }
+
+  /** Builds a small JPEG preview off the main thread; tabs, assets and layer rows use it instead of the full photo. */
+  private async makeThumb(src: string, source: Blob | HTMLImageElement) {
+    if (this.thumbs[src]) return;
+    try {
+      const bmp = await createImageBitmap(source, { resizeWidth: THUMB_PX, resizeQuality: 'medium' });
+      const c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      c.getContext('2d')!.drawImage(bmp, 0, 0);
+      bmp.close();
+      const blob = await this.toBlob(c, 'image/jpeg', 0.8);
+      // The source may have been closed (and released) while this ran: don't store an orphan URL.
+      if (!this.isSrcLive(src) || this.thumbs[src]) return;
+      this.thumbs = { ...this.thumbs, [src]: URL.createObjectURL(blob) };
+      this.markDirty();
+    } catch {
+      /* the thumbnail falls back to an empty tile */
+    }
+  }
+
+  /** The small preview for `src`, or a transparent pixel until it is ready (never the full photo). */
+  thumb(src: string): string { return this.thumbs[src] ?? BLANK_PX; }
+
+  /** trackBy for the virtual layer list. */
+  trackLayer = (_: number, l: Layer) => l.id;
+
+  /** Every image source still referenced by an open document or one of its history steps. */
+  private liveSrcs(): Set<string> {
+    const live = new Set<string>();
+    for (const d of this.docs) {
+      live.add(d.originalSrc);
+      live.add(d.state.src);
+      d.past.forEach(s => live.add(s.src));
+      d.future.forEach(s => live.add(s.src));
+    }
+    return live;
+  }
+
+  private isSrcLive(src: string): boolean { return this.liveSrcs().has(src); }
+
+  /** Revokes blob URLs (and their thumbnails) that no remaining document or history step refers to. */
+  private releaseSrcs(candidates: Iterable<string>) {
+    const live = this.liveSrcs();
+    let thumbs = this.thumbs;
+    for (const src of new Set(candidates)) {
+      if (live.has(src) || !src.startsWith('blob:')) continue;
+      URL.revokeObjectURL(src);
+      if (thumbs[src]) {
+        URL.revokeObjectURL(thumbs[src]);
+        thumbs = { ...thumbs };
+        delete thumbs[src];
+      }
+    }
+    this.thumbs = thumbs;
   }
 
   selectDoc(i: number) {
-    if (this.aiBusy) return;
+    if (this.busy) return;
     this.current = i;
     this.cropRect = null;
     this.selectedId = 0;
     this.eraseStrokes = [];
-    this.zoom = 1;
+    this.zoom.set(1);
     this.fileName = (this.doc?.name.replace(/\.[^.]+$/, '') || 'image') + '-edited';
     this.loadCurrentImage();
   }
 
   closeDoc(i: number, e?: Event) {
     e?.stopPropagation();
-    if (this.aiBusy) return;
+    if (this.busy) return;
     const [removed] = this.docs.splice(i, 1);
-    const srcs = new Set([removed.originalSrc, removed.state.src, ...removed.past.map(s => s.src), ...removed.future.map(s => s.src)]);
-    srcs.forEach(s => s.startsWith('blob:') && URL.revokeObjectURL(s));
+    this.releaseSrcs([removed.originalSrc, removed.state.src, ...removed.past.map(s => s.src), ...removed.future.map(s => s.src)]);
     if (!this.docs.length) {
       this.current = -1;
       this.img = undefined;
+      this.previewSrc?.close();
+      this.previewSrc = undefined;
       this.imgSrc = '';
+      this.baseCache.key = '';
       return;
     }
     const next = i < this.current ? this.current - 1 : Math.min(this.current, this.docs.length - 1);
@@ -423,26 +557,129 @@ export class AppComponent implements OnDestroy {
       return Promise.resolve();
     }
     this.loading = true;
-    return new Promise(resolve => {
-      const img = new Image();
-      img.onload = () => {
-        if (this.doc === doc) {
-          this.img = img;
-          this.imgSrc = doc.state.src;
-          this.resizeWidth = this.outputSize.w;
-          this.makePresetThumbs();
-          this.render();
-        }
-        this.loading = false;
-        resolve();
-      };
-      img.onerror = () => {
-        this.toast('Failed to load image.', 'error');
-        this.loading = false;
-        resolve();
-      };
-      img.src = doc.state.src;
+    this.markDirty();
+    const seq = ++this.loadSeq;
+    const src = doc.state.src;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = src;
+    let unreadable = false;
+    // decode() decodes off the main thread, so the first paint doesn't stall on a large JPEG.
+    return img.decode().then(async (): Promise<void> => {
+      if (!this.canReadPixels(img)) { unreadable = true; return; }
+      if (this.doc !== doc || doc.state.src !== src) return;
+      // Export, crop and AI render at full size; beyond the browser's canvas limits they fail.
+      // Scale a freshly opened oversized photo down once, before any editing happens.
+      if (exceedsCanvasLimit(img.naturalWidth, img.naturalHeight) && !doc.past.length && src === doc.originalSrc) {
+        if (await this.downscaleOriginal(doc, img)) return this.loadCurrentImage();
+      }
+      const preview = await this.makePreviewSource(img);
+      if (this.doc !== doc || doc.state.src !== src) { preview?.close(); return; }
+      this.previewSrc?.close();
+      this.previewSrc = preview;
+      this.img = img;
+      this.imgSrc = src;
+      this.baseCache.key = '';
+      this.resizeWidth = this.outputSize.w;
+      this.makeThumb(src, img);
+      this.render();
+      this.schedulePresetThumbs();
+    }, () => {
+      unreadable = true;
+    }).finally(() => {
+      if (seq === this.loadSeq) this.loading = false;
+      this.markDirty();
+      if (unreadable) this.onUnreadableImage(doc, src);
     });
+  }
+
+  /**
+   * True when `img` decoded to real pixels that a canvas can read back. A 0×0 result (some SVGs) or
+   * a canvas the browser marks as tainted would make every render, export and AI call fail later.
+   */
+  private canReadPixels(img: HTMLImageElement): boolean {
+    if (!img.naturalWidth || !img.naturalHeight) return false;
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1;
+      const ctx = c.getContext('2d', { willReadFrequently: true })!;
+      ctx.drawImage(img, 0, 0, 1, 1);
+      ctx.getImageData(0, 0, 1, 1);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * A file that was just opened but can't be shown is closed again instead of leaving a tab that
+   * renders nothing. A document with history keeps its tab, since its earlier steps are still usable.
+   */
+  private onUnreadableImage(doc: ImageDoc, src: string) {
+    const i = this.docs.indexOf(doc);
+    const fresh = i >= 0 && !doc.past.length && src === doc.originalSrc;
+    if (!fresh) {
+      this.toast('Failed to load image.', 'error');
+      return;
+    }
+    const heic = /\.(heic|heif)$/i.test(doc.name);
+    this.toast(
+      heic
+        ? `"${doc.name}" is a HEIC photo, which this browser can't open. Convert it to JPEG or PNG first.`
+        : `"${doc.name}" couldn't be opened. The file may be damaged or in a format this browser doesn't support.`,
+      'error',
+    );
+    // Only re-select (and so reload) when the broken document was the one on screen.
+    if (this.doc === doc) this.closeDoc(i);
+    else this.removeDocQuietly(i);
+  }
+
+  /** Drops a background document without changing the current selection. */
+  private removeDocQuietly(i: number) {
+    const [removed] = this.docs.splice(i, 1);
+    if (i < this.current) this.current--;
+    this.releaseSrcs([removed.originalSrc, removed.state.src]);
+    this.markDirty();
+  }
+
+  /** Replaces `doc`'s original with a copy that fits the canvas limits. Returns false if that failed. */
+  private async downscaleOriginal(doc: ImageDoc, img: HTMLImageElement): Promise<boolean> {
+    const { naturalWidth: w, naturalHeight: h } = img;
+    const f = Math.min(MAX_CANVAS_SIDE / Math.max(w, h), Math.sqrt(MAX_CANVAS_AREA / (w * h)));
+    const nw = Math.max(1, Math.floor(w * f)), nh = Math.max(1, Math.floor(h * f));
+    try {
+      const bmp = await createImageBitmap(img, { resizeWidth: nw, resizeHeight: nh, resizeQuality: 'high' });
+      const c = document.createElement('canvas');
+      c.width = nw;
+      c.height = nh;
+      c.getContext('2d')!.drawImage(bmp, 0, 0);
+      bmp.close();
+      const blob = await this.toBlob(c, /\.jpe?g$/i.test(doc.name) ? 'image/jpeg' : 'image/png', 0.95);
+      this.freeCanvas(c);
+      const old = doc.originalSrc;
+      const src = URL.createObjectURL(blob);
+      doc.originalSrc = src;
+      doc.state.src = src;
+      doc.size = blob.size;
+      this.releaseSrcs([old]);
+      this.toast(`This ${w}×${h} image is larger than the browser can edit, so it was scaled to ${nw}×${nh}.`, 'info');
+      return true;
+    } catch {
+      this.toast('This image is too large for the browser to edit. Exporting it may fail.', 'error');
+      return false;
+    }
+  }
+
+  /** A copy of the photo no larger than the preview needs; undefined when the photo is already small. */
+  private async makePreviewSource(img: HTMLImageElement): Promise<ImageBitmap | undefined> {
+    const { naturalWidth: w, naturalHeight: h } = img;
+    const f = PREVIEW_MAX_PX / Math.max(w, h);
+    if (f >= 0.9) return undefined;
+    try {
+      return await createImageBitmap(img, { resizeWidth: Math.round(w * f), resizeHeight: Math.round(h * f), resizeQuality: 'high' });
+    } catch {
+      return undefined;
+    }
   }
 
   // ---------- Modes ----------
@@ -469,19 +706,26 @@ export class AppComponent implements OnDestroy {
 
   setValue(group: 'adjust' | 'pro', key: string, label: string, e: Event) {
     const d = this.doc;
-    if (!d) return;
-    this.beginSlide(label);
+    if (!d || !this.beginSlide(label)) return;
     (d.state[group] as unknown as Record<string, number>)[key] = +(e.target as HTMLInputElement).value;
     this.render();
   }
 
-  private beginSlide(label: string) {
-    if (this.sliderActive) return;
+  /** Starts (or continues) a slider gesture. Returns false when edits are locked. */
+  private beginSlide(label: string): boolean {
+    if (this.busy) return false;
+    if (this.sliderActive) return true;
     this.snapshot(label);
     this.sliderActive = true;
+    return true;
   }
 
-  endSlide() { this.sliderActive = false; }
+  /** Slider released: re-render once at full preview resolution. */
+  endSlide() {
+    if (!this.sliderActive) return;
+    this.sliderActive = false;
+    this.render();
+  }
 
   resetAdjust() {
     this.edit(s => {
@@ -526,7 +770,7 @@ export class AppComponent implements OnDestroy {
 
   async resetAll() {
     const d = this.doc;
-    if (!d || this.aiBusy) return;
+    if (!d || this.busy) return;
     this.snapshot('Reset all');
     d.state = this.freshState(d.originalSrc, 'Reset all');
     this.cropRect = null;
@@ -536,32 +780,37 @@ export class AppComponent implements OnDestroy {
   }
 
   private edit(fn: (s: EditState) => void, label: string) {
-    if (!this.doc) return;
+    const d = this.doc;
+    if (!d || this.busy) return;
+    const geometry = (s: EditState) => `${s.rotate}|${s.flipH}|${s.flipV}|${s.scale}`;
+    const before = geometry(d.state);
     this.snapshot(label);
-    fn(this.doc.state);
+    fn(d.state);
+    // A crop selection is stored in canvas pixels; after rotate/flip/resize it would frame
+    // different content (or fall outside the image), so drop it.
+    if (geometry(d.state) !== before) this.cropRect = null;
     this.resizeWidth = this.outputSize.w;
     this.render();
   }
 
   // ---------- History ----------
 
-  private snapshot(label: string) {
-    const d = this.doc;
+  /** Pushes `d`'s current state onto its undo stack. `d` defaults to the current document. */
+  private snapshot(label: string, d = this.doc) {
     if (!d) return;
+    this.rev++;
     d.past.push(structuredClone(d.state));
-    if (d.past.length > MAX_HISTORY) d.past.shift();
+    const dropped = d.past.length > MAX_HISTORY ? [d.past.shift()!] : [];
+    dropped.push(...d.future);
     d.future = [];
     d.state.label = label;
-  }
-
-  private dropSnapshot() {
-    const d = this.doc;
-    if (d?.past.length) d.state = d.past.pop()!;
+    // Baked images (crop, AI) that fell out of history can be freed.
+    if (dropped.length) this.releaseSrcs(dropped.map(s => s.src));
   }
 
   undo() {
     const d = this.doc;
-    if (!d?.past.length || this.aiBusy) return;
+    if (!d?.past.length || this.busy) return;
     d.future.push(d.state);
     d.state = d.past.pop()!;
     this.afterHistory();
@@ -569,7 +818,7 @@ export class AppComponent implements OnDestroy {
 
   redo() {
     const d = this.doc;
-    if (!d?.future.length || this.aiBusy) return;
+    if (!d?.future.length || this.busy) return;
     d.past.push(d.state);
     d.state = d.future.pop()!;
     this.afterHistory();
@@ -577,7 +826,7 @@ export class AppComponent implements OnDestroy {
 
   jumpTo(i: number) {
     const d = this.doc;
-    if (!d || this.aiBusy) return;
+    if (!d || this.busy) return;
     const all = [...d.past, d.state, ...[...d.future].reverse()];
     if (i < 0 || i >= all.length || all[i] === d.state) return;
     d.past = all.slice(0, i);
@@ -587,6 +836,10 @@ export class AppComponent implements OnDestroy {
   }
 
   private afterHistory() {
+    // Any gesture in progress belonged to the state we just left: end it, so further slider
+    // input starts a new undo step instead of silently editing the restored state.
+    this.sliderActive = false;
+    this.cancelGesture();
     this.cropRect = null;
     if (!this.layer) this.selectedId = 0;
     this.loadCurrentImage();
@@ -624,9 +877,20 @@ export class AppComponent implements OnDestroy {
     if (l) this.updateLayer(id, x => (x.locked = !x.locked), `${l.locked ? 'Unlock' : 'Lock'} ${l.name}`);
   }
 
+  /**
+   * Lock protects a layer's content: it can still be shown/hidden, renamed, re-stacked and
+   * duplicated, but not moved, restyled or deleted until it is unlocked.
+   * Returns true (and explains why) when `l` is locked.
+   */
+  private isLockedForEdit(l: Layer): boolean {
+    if (!l.locked) return false;
+    this.toast(`"${l.name}" is locked. Unlock it to change or delete it.`, 'info');
+    return true;
+  }
+
   deleteLayer(id = this.selectedId) {
     const l = this.doc?.state.layers.find(x => x.id === id);
-    if (!l) return;
+    if (!l || this.isLockedForEdit(l)) return;
     if (this.selectedId === id) this.selectedId = 0;
     this.edit(s => (s.layers = s.layers.filter(x => x.id !== id)), `Delete ${l.name}`);
   }
@@ -662,11 +926,18 @@ export class AppComponent implements OnDestroy {
   }
 
   renameLayer(id: number, name: string) {
+    // Removing the input (Enter/Escape) fires blur, which calls this again; Escape must win.
+    if (this.editingLayer !== id) return;
     this.editingLayer = 0;
     const l = this.doc?.state.layers.find(x => x.id === id);
     const n = name.trim();
     if (!l || !n || n === l.name) return;
     this.updateLayer(id, x => (x.name = n), `Rename to ${n}`);
+  }
+
+  /** Escape in the rename field: discard the typed name. */
+  cancelRename() {
+    this.editingLayer = 0;
   }
 
   startRename(id: number) {
@@ -708,7 +979,7 @@ export class AppComponent implements OnDestroy {
 
   setLayerProp(prop: 'opacity' | 'size' | 'width' | 'x' | 'y', e: Event, label: string, live = false) {
     const l = this.layer;
-    if (!l) return;
+    if (!l || this.isLockedForEdit(l)) return;
     const v = +(e.target as HTMLInputElement).value;
     if (!Number.isFinite(v)) return;
     const apply = (x: Layer) => {
@@ -720,7 +991,7 @@ export class AppComponent implements OnDestroy {
       else if (prop === 'y' && !isLabel(x) && !isStroke(x)) { const dy = v - Math.min(x.y1, x.y2); x.y1 += dy; x.y2 += dy; }
     };
     if (live) {
-      this.beginSlide(label);
+      if (!this.beginSlide(label)) return;
       apply(l);
       this.render();
     } else {
@@ -730,27 +1001,27 @@ export class AppComponent implements OnDestroy {
 
   setLayerColor(color: string) {
     const l = this.layer;
-    if (l) this.updateLayer(l.id, x => (x.color = color), `Colour of ${l.name}`);
+    if (l && !this.isLockedForEdit(l)) this.updateLayer(l.id, x => (x.color = color), `Colour of ${l.name}`);
   }
 
   setLayerText(text: string) {
     const l = this.layer;
-    if (l && isLabel(l) && text.trim() && text !== l.text) this.updateLayer(l.id, x => isLabel(x) && (x.text = text), 'Edit text');
+    if (l && isLabel(l) && text.trim() && text !== l.text && !this.isLockedForEdit(l)) this.updateLayer(l.id, x => isLabel(x) && (x.text = text), 'Edit text');
   }
 
   setLayerBlend(blend: Blend) {
     const l = this.layer;
-    if (l) this.updateLayer(l.id, x => (x.blend = blend), `Blend: ${blend}`);
+    if (l && !this.isLockedForEdit(l)) this.updateLayer(l.id, x => (x.blend = blend), `Blend: ${blend}`);
   }
 
   setLayerFill(fill: boolean) {
     const l = this.layer;
-    if (l && !isLabel(l) && !isStroke(l)) this.updateLayer(l.id, x => !isLabel(x) && !isStroke(x) && (x.fill = fill), fill ? 'Fill shape' : 'Outline shape');
+    if (l && !isLabel(l) && !isStroke(l) && !this.isLockedForEdit(l)) this.updateLayer(l.id, x => !isLabel(x) && !isStroke(x) && (x.fill = fill), fill ? 'Fill shape' : 'Outline shape');
   }
 
   resizeSelected(f: number) {
     const l = this.layer;
-    if (!l) return;
+    if (!l || this.isLockedForEdit(l)) return;
     this.updateLayer(l.id, x => {
       if (isLabel(x) || isStroke(x)) x.size *= f;
       else x.width *= f;
@@ -790,7 +1061,7 @@ export class AppComponent implements OnDestroy {
   private nudge(dx: number, dy: number) {
     const d = this.doc;
     const l = this.layer;
-    if (!d || !l || l.locked) return;
+    if (!d || !l || l.locked || this.busy) return;
     const now = performance.now();
     if (now - this.lastNudge > 600) this.snapshot(`Move ${l.name}`);
     this.lastNudge = now;
@@ -803,60 +1074,65 @@ export class AppComponent implements OnDestroy {
 
   onPointerDown(e: PointerEvent) {
     const d = this.doc;
-    if (!this.canvas || !d || this.aiBusy || e.button === 2) return;
+    if (!this.canvas || !d || e.button === 2 || this.pointerDown) return;
     this.closeMenus();
     if (this.tool === 'hand' || e.button === 1) {
+      // Panning only moves the view, so it stays available while edits are locked.
       e.preventDefault();
       const st = this.stageEl!;
       this.panning = { x: e.clientX, y: e.clientY, sl: st.scrollLeft, st: st.scrollTop };
       this.canvas.setPointerCapture(e.pointerId);
       return;
     }
+    if (this.busy) return;
     const p = this.toCanvas(e);
     const sp = this.toSource(p);
     const sizeK = this.srcPerCss();
+    const tool = this.tool;
 
-    if (this.tool === 'none') {
+    if (tool === 'none') {
       this.selectedId = this.hitLayer(p);
       const l = this.layer;
-      if (l && !l.locked) this.startPointer(e, sp);
+      if (l && !l.locked) this.startPointer(e, sp, { tool, layerId: l.id, start: sp });
       this.render();
       return;
     }
-    if (this.tool === 'text' || this.tool === 'sticker') {
-      const text = this.tool === 'text' ? this.textValue.trim() : this.sticker;
+    if (tool === 'text' || tool === 'sticker') {
+      const text = tool === 'text' ? this.textValue.trim() : this.sticker;
       if (!text) return;
-      this.placeLabel(this.tool, text, sp, (this.tool === 'text' ? this.textSize : this.stickerSize) * sizeK);
+      this.placeLabel(tool, text, sp, (tool === 'text' ? this.textSize : this.stickerSize) * sizeK);
       return;
     }
-    this.startPointer(e, sp);
-    if (this.tool === 'crop') {
+    if (tool === 'crop') {
+      this.startPointer(e, sp, { tool, layerId: 0, start: sp });
       this.cropStart = p;
       this.cropRect = { x: p.x, y: p.y, w: 0, h: 0 };
-    } else if (this.tool === 'shape') {
-      this.snapshot(`Draw ${KIND_NAME[this.shapeKind].toLowerCase()}`);
-      const s = d.state;
-      const l: ShapeLayer = {
-        ...this.newLayer(s, this.shapeKind), kind: this.shapeKind, x1: sp.x, y1: sp.y, x2: sp.x, y2: sp.y,
-        color: this.brushColor, width: this.brushSize * sizeK, fill: this.shapeFill,
-      };
-      s.layers.push(l);
-      this.selectedId = l.id;
-    } else if (this.tool === 'erase') {
+    } else if (tool === 'shape') {
+      // The layer (and its undo step) is created on the first real movement, so a plain click
+      // changes nothing; in particular it doesn't clear the redo history.
+      this.startPointer(e, sp, {
+        tool, layerId: 0, start: sp,
+        shape: { kind: this.shapeKind, color: this.brushColor, width: this.brushSize * sizeK, fill: this.shapeFill },
+      });
+    } else if (tool === 'erase') {
+      this.startPointer(e, sp, { tool, layerId: 0, start: sp });
       this.eraseStrokes.push({ size: this.eraseSize * sizeK, points: [sp] });
     } else {
-      const kind = this.tool === 'mosaic' ? this.mosaicMode : 'draw';
+      const kind = tool === 'mosaic' ? this.mosaicMode : 'draw';
       this.snapshot(kind === 'draw' ? 'Brush stroke' : kind === 'pixelate' ? 'Pixelate' : 'Blur brush');
       const s = d.state;
-      const size = (this.tool === 'mosaic' ? this.mosaicSize : this.brushSize) * sizeK;
+      const size = (tool === 'mosaic' ? this.mosaicSize : this.brushSize) * sizeK;
       const l: StrokeLayer = { ...this.newLayer(s, kind), kind, color: this.brushColor, size, points: [sp] };
       s.layers.push(l);
+      this.startPointer(e, sp, { tool, layerId: l.id, start: sp });
     }
     this.render();
   }
 
   private placeLabel(kind: 'text' | 'sticker', text: string, sp: Pt, size: number) {
-    const s = this.doc!.state;
+    const d = this.doc;
+    if (!d || this.busy) return;
+    const s = d.state;
     this.snapshot(kind === 'text' ? 'Add text' : 'Add sticker');
     const l: LabelLayer = {
       ...this.newLayer(s, kind, kind === 'text' ? text.slice(0, 24) : undefined),
@@ -868,7 +1144,7 @@ export class AppComponent implements OnDestroy {
   }
 
   private dropAsset(a: { type: 'sticker' | 'shape'; value: string }, e: DragEvent) {
-    if (!this.imageReady || !this.canvas) return;
+    if (!this.imageReady || !this.canvas || this.busy) return;
     const p = this.toCanvas(e);
     const sp = this.toSource(p);
     const k = this.srcPerCss();
@@ -907,59 +1183,86 @@ export class AppComponent implements OnDestroy {
     }
     const p = this.toCanvas(e);
     const sp = this.toSource(p);
-    this.cursor = { x: Math.round(sp.x), y: Math.round(sp.y) };
-    if (!this.pointerDown) {
-      if (this.tool === 'none') {
-        const id = this.hitLayer(p);
-        const l = d.state.layers.find(x => x.id === id);
-        this.canvas.style.cursor = l ? (l.locked ? 'not-allowed' : 'move') : '';
-      }
+    const cx = Math.round(sp.x), cy = Math.round(sp.y);
+    const cur = this.cursor();
+    if (!cur || cur.x !== cx || cur.y !== cy) this.cursor.set({ x: cx, y: cy });
+    const g = this.gesture;
+    if (!this.pointerDown || !g) {
+      if (this.tool === 'none') this.scheduleHover(e);
       return;
     }
-    if (this.tool === 'crop' && this.cropStart) {
-      this.cropRect = this.aspectRect(this.cropStart, p);
-    } else if (this.tool === 'none' && this.dragFrom) {
-      const l = d.state.layers.find(x => x.id === this.selectedId);
-      if (!l) return;
+    // Branch on the gesture recorded at pointer-down, never on the live tool: a shortcut or Space
+    // pressed mid-drag must not make this handler treat another layer as the one being drawn.
+    const find = (id: number) => d.state.layers.find(x => x.id === id);
+    if (g.tool === 'crop') {
+      if (this.cropStart) this.cropRect = this.aspectRect(this.cropStart, p);
+    } else if (g.tool === 'none') {
+      if (!find(g.layerId) || !this.dragFrom) return;
       if (!this.dragMoved) {
-        this.snapshot(`Move ${l.name}`);
+        this.snapshot(`Move ${find(g.layerId)!.name}`);
         this.dragMoved = true;
       }
-      const live = d.state.layers.find(x => x.id === this.selectedId)!;
-      this.moveBy(live, sp.x - this.dragFrom.x, sp.y - this.dragFrom.y);
+      this.moveBy(find(g.layerId)!, sp.x - this.dragFrom.x, sp.y - this.dragFrom.y);
       this.dragFrom = sp;
-    } else if (this.tool === 'shape') {
-      const l = d.state.layers[d.state.layers.length - 1] as ShapeLayer;
-      l.x2 = sp.x; l.y2 = sp.y;
-    } else if (this.tool === 'erase') {
+    } else if (g.tool === 'shape' && g.shape) {
+      let l = find(g.layerId);
+      if (!l) {
+        if (Math.hypot(sp.x - g.start.x, sp.y - g.start.y) < 3 * this.srcPerCss()) return;
+        const { kind, color, width, fill } = g.shape;
+        this.snapshot(`Draw ${KIND_NAME[kind].toLowerCase()}`);
+        const shape: ShapeLayer = {
+          ...this.newLayer(d.state, kind), kind, x1: g.start.x, y1: g.start.y, x2: sp.x, y2: sp.y, color, width, fill,
+        };
+        d.state.layers.push(shape);
+        g.layerId = shape.id;
+        this.selectedId = shape.id;
+        l = shape;
+      }
+      if (!isLabel(l) && !isStroke(l)) { l.x2 = sp.x; l.y2 = sp.y; }
+    } else if (g.tool === 'erase') {
       this.eraseStrokes[this.eraseStrokes.length - 1]?.points.push(sp);
-    } else if (this.tool === 'draw' || this.tool === 'mosaic') {
-      (d.state.layers[d.state.layers.length - 1] as StrokeLayer).points.push(sp);
+    } else if (g.tool === 'draw' || g.tool === 'mosaic') {
+      const l = find(g.layerId);
+      if (l && isStroke(l)) l.points.push(sp);
     }
     this.render();
   }
 
   onPointerUp() {
-    const d = this.doc;
-    if (this.pointerDown && d && this.tool === 'shape') {
-      const l = d.state.layers[d.state.layers.length - 1] as ShapeLayer;
-      if (Math.hypot(l.x2 - l.x1, l.y2 - l.y1) < 3 * this.srcPerCss()) {
-        this.dropSnapshot();
-        this.selectedId = 0;
-        this.render();
-      }
-    }
+    this.cancelGesture();
+  }
+
+  /** Ends any drag or pan in progress without applying anything further. */
+  private cancelGesture() {
     this.pointerDown = false;
+    this.gesture = null;
     this.panning = null;
     this.cropStart = null;
     this.dragFrom = null;
   }
 
-  onPointerLeave() { this.cursor = null; }
+  onPointerLeave() { this.cursor.set(null); }
 
-  private startPointer(e: PointerEvent, sp: Pt) {
+  /** Hover hit-testing runs at most once per frame, however fast the pointer events arrive. */
+  private scheduleHover(e: PointerEvent) {
+    this.hoverEvent = e;
+    if (this.hoverRaf) return;
+    this.hoverRaf = requestAnimationFrame(() => {
+      this.hoverRaf = 0;
+      const ev = this.hoverEvent;
+      const d = this.doc;
+      if (!ev || !d || !this.canvas || this.pointerDown || this.tool !== 'none') return;
+      const id = this.hitLayer(this.toCanvas(ev));
+      const l = id ? d.state.layers.find(x => x.id === id) : undefined;
+      const cursor = l ? (l.locked ? 'not-allowed' : 'move') : '';
+      if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+    });
+  }
+
+  private startPointer(e: PointerEvent, sp: Pt, gesture: Gesture) {
     this.canvas!.setPointerCapture(e.pointerId);
     this.pointerDown = true;
+    this.gesture = gesture;
     this.dragFrom = sp;
     this.dragMoved = false;
   }
@@ -968,15 +1271,22 @@ export class AppComponent implements OnDestroy {
 
   async applyCrop() {
     const d = this.doc;
-    if (!d || !this.cropRect || !this.img) return;
-    const r = this.normRect(this.cropRect, 1 / this.k);
-    if (r.w < 2 || r.h < 2) return;
+    if (!d || !this.cropRect || !this.img || this.busy) return;
     const full = document.createElement('canvas');
     this.paint(full, false, 1);
+    // Clamp to the image: a selection can never produce transparent padding outside the photo.
+    const s = this.normRect(this.cropRect, 1 / this.k);
+    const x = Math.max(0, s.x), y = Math.max(0, s.y);
+    const r = { x, y, w: Math.min(full.width, s.x + s.w) - x, h: Math.min(full.height, s.y + s.h) - y };
+    if (r.w < 2 || r.h < 2) {
+      this.freeCanvas(full);
+      return;
+    }
     const out = document.createElement('canvas');
     out.width = r.w;
     out.height = r.h;
     out.getContext('2d')!.drawImage(full, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    this.freeCanvas(full);
     await this.bake(out, `Crop to ${r.w}×${r.h}`);
   }
 
@@ -999,24 +1309,34 @@ export class AppComponent implements OnDestroy {
   private async bake(c: HTMLCanvasElement, label: string) {
     const d = this.doc;
     if (!d) return;
-    const blob = await this.toBlob(c, 'image/png');
-    this.snapshot(label);
-    d.state = this.freshState(URL.createObjectURL(blob), label);
-    if (this.mode === 'crop' || this.mode === 'erase') this.mode = 'select';
-    this.cropRect = null;
-    this.selectedId = 0;
-    this.eraseStrokes = [];
-    await this.loadCurrentImage();
+    // Lock edits and tab switching until the result is in place, and write it to the document the
+    // operation started on (`d`), never to whichever document is current when the encode finishes.
+    this.baking = true;
+    this.markDirty();
+    try {
+      const blob = await this.toBlob(c, 'image/png');
+      this.snapshot(label, d);
+      d.state = this.freshState(URL.createObjectURL(blob), label);
+      if (this.mode === 'crop' || this.mode === 'erase') this.mode = 'select';
+      this.cropRect = null;
+      this.selectedId = 0;
+      this.eraseStrokes = [];
+      if (this.doc === d) await this.loadCurrentImage();
+    } finally {
+      this.freeCanvas(c);
+      this.baking = false;
+      this.markDirty();
+    }
   }
 
   // ---------- AI ----------
 
   async removeBackground(mode: BgMode = this.bgMode) {
-    if (!this.imageReady || this.aiBusy) return;
+    if (!this.imageReady || this.busy) return;
     await this.runAi(async () => {
       const full = document.createElement('canvas');
       this.paint(full, false, 1);
-      const mask = await this.ai.segment(full, s => (this.aiStatus = s));
+      const mask = await this.ai.segment(full, s => this.aiStatus.set(s));
       const w = full.width, h = full.height;
 
       const subject = document.createElement('canvas');
@@ -1045,7 +1365,7 @@ export class AppComponent implements OnDestroy {
   }
 
   async magicErase() {
-    if (!this.imageReady || this.aiBusy || !this.eraseStrokes.length) return;
+    if (!this.imageReady || this.busy || !this.eraseStrokes.length) return;
     await this.runAi(async () => {
       const full = document.createElement('canvas');
       const m = this.paint(full, false, 1);
@@ -1056,7 +1376,7 @@ export class AppComponent implements OnDestroy {
       mctx.fillRect(0, 0, mask.width, mask.height);
       mctx.setTransform(m);
       this.strokePaths(mctx, this.eraseStrokes, '#fff');
-      const out = await this.ai.inpaint(full, mask, s => (this.aiStatus = s));
+      const out = await this.ai.inpaint(full, mask, s => this.aiStatus.set(s));
       await this.bake(out, 'Magic erase');
     });
   }
@@ -1068,28 +1388,39 @@ export class AppComponent implements OnDestroy {
 
   private async runAi(fn: () => Promise<void>) {
     this.aiBusy = true;
-    this.aiStatus = 'Starting…';
+    this.aiStatus.set('Starting…');
     try {
       await fn();
     } catch (e) {
-      console.error(e);
-      this.toast('AI processing failed: ' + (e instanceof Error ? e.message : String(e)), 'error');
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        this.toast('AI task cancelled.', 'info');
+      } else {
+        console.error(e);
+        this.toast('AI processing failed: ' + (e instanceof Error ? e.message : String(e)), 'error');
+      }
     } finally {
       this.aiBusy = false;
-      this.aiStatus = '';
+      this.aiStatus.set('');
+      this.markDirty();
     }
+  }
+
+  /** Cancel button on the busy card. Not offered once the result is being applied (`baking`). */
+  cancelAi() {
+    if (this.aiBusy && !this.baking) this.ai.cancel();
   }
 
   // ---------- Zoom ----------
 
   setZoom(z: number) {
-    this.zoom = Math.min(16 / this.fit, Math.max(0.05 / this.fit, z));
+    const fit = this.fit();
+    this.zoom.set(Math.min(16 / fit, Math.max(0.05 / fit, z)));
     this.fitToStage();
   }
 
-  zoomBy(f: number) { this.setZoom(this.zoom * f); }
+  zoomBy(f: number) { this.setZoom(this.zoom() * f); }
   zoomFit() { this.setZoom(1); }
-  zoomActual() { this.setZoom(1 / this.fit); }
+  zoomActual() { this.setZoom(1 / this.fit()); }
 
   onWheel(e: WheelEvent) {
     if (!e.ctrlKey || !this.doc) return;
@@ -1103,9 +1434,12 @@ export class AppComponent implements OnDestroy {
     if (!st || !c || !c.width || !this.imageReady) return;
     const out = this.outputSize;
     const fit = Math.min((st.clientWidth - 64) / out.w, (st.clientHeight - 64) / out.h, 1);
-    if (fit > 0 && fit !== this.fit) this.zone.run(() => (this.fit = fit));
-    c.style.width = `${out.w * this.fit * this.zoom}px`;
-    c.style.height = `${out.h * this.fit * this.zoom}px`;
+    if (fit > 0) this.fit.set(fit);
+    const scale = this.fit() * this.zoom();
+    const w = `${out.w * scale}px`, h = `${out.h * scale}px`;
+    // Writing identical sizes still costs a style recalculation; skip it.
+    if (c.style.width !== w) c.style.width = w;
+    if (c.style.height !== h) c.style.height = h;
   }
 
   // ---------- Export ----------
@@ -1113,17 +1447,24 @@ export class AppComponent implements OnDestroy {
   private async exportBlob(): Promise<Blob> {
     const c = document.createElement('canvas');
     this.paint(c, false, 1);
-    let target = c;
     if (this.format === 'image/jpeg') {
-      target = document.createElement('canvas');
-      target.width = c.width;
-      target.height = c.height;
-      const ctx = target.getContext('2d')!;
+      // Fill behind the existing pixels on the same canvas instead of allocating a second full-size one.
+      const ctx = c.getContext('2d')!;
+      ctx.globalCompositeOperation = 'destination-over';
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(c, 0, 0);
     }
-    return this.toBlob(target, this.format, this.quality / 100);
+    try {
+      return await this.toBlob(c, this.format, this.quality / 100);
+    } finally {
+      this.freeCanvas(c);
+    }
+  }
+
+  /** Shrinking a canvas releases its backing store immediately instead of waiting for GC. */
+  private freeCanvas(c: HTMLCanvasElement) {
+    c.width = 0;
+    c.height = 0;
   }
 
   async saveImage() {
@@ -1137,6 +1478,7 @@ export class AppComponent implements OnDestroy {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       this.dialog = null;
+      this.markDirty();
       this.toast(`Saved ${a.download} (${this.formatBytes(blob.size)})`, 'success');
     } catch {
       this.toast('Export failed.', 'error');
@@ -1149,6 +1491,7 @@ export class AppComponent implements OnDestroy {
       const c = document.createElement('canvas');
       this.paint(c, false, 1);
       const blob = await this.toBlob(c, 'image/png');
+      this.freeCanvas(c);
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       this.toast('Image copied to clipboard.', 'success');
     } catch {
@@ -1158,9 +1501,15 @@ export class AppComponent implements OnDestroy {
 
   // ---------- Panels ----------
 
+  /** Called ~10× per change-detection pass from the template, so the filtered lists are memoised. */
   dockPanels(side: DockSide): PanelState[] {
-    return this.layout.panels.filter(p => p.open && p.dock === side);
+    this.dockCache ??= {
+      left: this.layout.panels.filter(p => p.open && p.dock === 'left'),
+      right: this.layout.panels.filter(p => p.open && p.dock === 'right'),
+    };
+    return this.dockCache[side];
   }
+  private dockCache: Record<DockSide, PanelState[]> | null = null;
 
   dockWidth(side: DockSide): number {
     return this.dockPanels(side).length ? this.layout.width[side] : 64;
@@ -1301,7 +1650,10 @@ export class AppComponent implements OnDestroy {
     this.persist();
   }
 
-  private persist() { saveLayout(this.layout); }
+  private persist() {
+    this.dockCache = null;
+    saveLayout(this.layout);
+  }
 
   // ---------- Menus ----------
 
@@ -1349,7 +1701,7 @@ export class AppComponent implements OnDestroy {
 
   onCanvasContextMenu(e: MouseEvent) {
     e.preventDefault();
-    if (!this.imageReady || this.aiBusy) return;
+    if (!this.imageReady || this.busy) return;
     const id = this.hitLayer(this.toCanvas(e));
     if (id) {
       this.selectedId = id;
@@ -1384,7 +1736,7 @@ export class AppComponent implements OnDestroy {
       { label: l.visible ? 'Hide' : 'Show', icon: l.visible ? 'eye-off' : 'eye', action: () => this.toggleVisible(id) },
       { label: l.locked ? 'Unlock' : 'Lock', icon: l.locked ? 'unlock' : 'lock', action: () => this.toggleLock(id) },
       { sep: true },
-      { label: 'Delete', icon: 'trash', shortcut: 'Del', danger: true, action: () => this.deleteLayer(id) },
+      { label: 'Delete', icon: 'trash', shortcut: 'Del', danger: true, disabled: l.locked, action: () => this.deleteLayer(id) },
     ];
   }
 
@@ -1477,6 +1829,7 @@ export class AppComponent implements OnDestroy {
     const p = this.panel(id);
     p.open = true;
     p.collapsed = false;
+    this.dockCache = null;
     this.panelsHidden = false;
   }
 
@@ -1496,17 +1849,18 @@ export class AppComponent implements OnDestroy {
 
   toast(text: string, kind: Toast['kind'] = 'info') {
     const id = this.toastId++;
-    this.toasts = [...this.toasts.slice(-3), { id, text, kind }];
+    this.toasts.update(list => [...list.slice(-3), { id, text, kind }]);
     setTimeout(() => this.dismissToast(id), kind === 'error' ? 6000 : 3500);
   }
 
-  dismissToast(id: number) { this.toasts = this.toasts.filter(t => t.id !== id); }
+  dismissToast(id: number) { this.toasts.update(list => list.filter(t => t.id !== id)); }
 
   // ---------- Keyboard ----------
 
   @HostListener('window:keydown', ['$event'])
   onKey(e: KeyboardEvent) {
-    const el = e.target as HTMLElement;
+    // Normally an element (at least <body>); events dispatched on window/document have no tag.
+    const el = (e.target instanceof HTMLElement ? e.target : document.body);
     const typing = el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
       (el.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes((el as HTMLInputElement).type));
     const mod = e.ctrlKey || e.metaKey;
@@ -1522,10 +1876,12 @@ export class AppComponent implements OnDestroy {
     if (typing) return;
     if (this.dialog) return;
 
-    if (k === ' ' && !this.spaceHeld) { e.preventDefault(); this.spaceHeld = true; return; }
+    // Space and Tab keep their usual meaning while a control has focus.
+    const onCanvas = el === document.body || el.tagName === 'CANVAS';
+    if (k === ' ' && onCanvas && !this.spaceHeld) { e.preventDefault(); this.spaceHeld = true; return; }
     if (mod && k === 'o') { e.preventDefault(); this.openPicker(); return; }
     if (k === '?' || (e.shiftKey && k === '/')) { this.openDialog('shortcuts'); return; }
-    if (k === 'tab' && !mod) { e.preventDefault(); this.panelsHidden = !this.panelsHidden; return; }
+    if (k === 'tab' && !mod && onCanvas) { e.preventDefault(); this.panelsHidden = !this.panelsHidden; return; }
     if (!this.doc) return;
 
     if (mod) {
@@ -1542,6 +1898,15 @@ export class AppComponent implements OnDestroy {
       return;
     }
     if (e.altKey) return;
+
+    // Keys a focused control handles itself (arrows/Home/End/Page keys on sliders, Enter on buttons
+    // and links) belong to that control. Without this, arrows on a slider nudged the selected layer,
+    // and Enter on the crop bar's "Cancel" button applied the crop.
+    const control = el.closest('input, select, textarea, button, a[href], [role="slider"], [role="button"], [role="tab"]');
+    const controlKeys = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end', 'pageup', 'pagedown', 'enter'];
+    if (control && controlKeys.includes(k)) return;
+    // No tool switches or edits mid-drag; the drag would carry on with the tool it started with.
+    if (this.pointerDown) return;
 
     const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
     if (arrows[k] && this.layer) {
@@ -1582,38 +1947,52 @@ export class AppComponent implements OnDestroy {
 
   // ---------- Rendering ----------
 
+  /** Coalesces any number of render requests into one paint per animation frame. */
   render() {
     if (this.raf) return;
     this.raf = requestAnimationFrame(() => {
       this.raf = 0;
       if (!this.canvas || !this.imageReady) return;
       const out = this.outputSize;
-      this.k = Math.min(1, PREVIEW_MAX_PX / Math.max(out.w, out.h));
+      // While a slider is dragged, preview at lower resolution so pixel adjustments stay at frame rate.
+      const max = this.sliderActive ? INTERACTIVE_MAX_PX : PREVIEW_MAX_PX;
+      this.k = Math.min(1, max / Math.max(out.w, out.h));
       this.matrix = this.paint(this.canvas, true, this.k);
       this.fitToStage();
     });
   }
 
-  /** Draws the edited image into `c` at `k` canvas pixels per output pixel; returns the source→canvas matrix. */
+  /**
+   * Draws the edited image into `c` at `k` canvas pixels per output pixel; returns the source→canvas matrix.
+   * `overlay` = the on-screen preview: it uses the downscaled source, the cached base layer and the
+   * scratch-canvas pool. Exports (`overlay` false) always render from the full-size photo.
+   */
   private paint(c: HTMLCanvasElement, overlay: boolean, k: number): DOMMatrix {
     const s = this.doc!.state;
     const img = this.img!;
     const out = this.outputSize;
     const w = Math.max(1, Math.round(out.w * k)), h = Math.max(1, Math.round(out.h * k));
-    c.width = w;
-    c.height = h;
-    const ctx = c.getContext('2d', { willReadFrequently: true })!;
-    ctx.translate(w / 2, h / 2);
-    ctx.rotate((s.rotate * Math.PI) / 180);
-    ctx.scale(s.flipH * s.scale * (w / out.w), s.flipV * s.scale * (h / out.h));
-    ctx.translate(-img.naturalWidth / 2, -img.naturalHeight / 2);
-    const m = ctx.getTransform();
-
-    ctx.filter = filterCss(s.adjust, k);
-    ctx.drawImage(img, 0, 0);
-    ctx.filter = 'none';
+    // Re-assigning width/height reallocates the backing store, so only do it when the size changes.
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    const ctx = c.getContext('2d')!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    applyPro(ctx, w, h, s.pro);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, w, h);
+    const m = new DOMMatrix()
+      .translate(w / 2, h / 2)
+      .rotate(s.rotate)
+      .scale(s.flipH * s.scale * (w / out.w), s.flipV * s.scale * (h / out.h))
+      .translate(-img.naturalWidth / 2, -img.naturalHeight / 2);
+
+    if (overlay) {
+      ctx.drawImage(this.cachedBase(s, w, h, m, k), 0, 0);
+    } else {
+      this.drawBase(ctx, s, w, h, m, k, img);
+    }
 
     const unit = s.scale * k;
     for (const l of s.layers) {
@@ -1698,32 +2077,96 @@ export class AppComponent implements OnDestroy {
     return m;
   }
 
+  /**
+   * Image + CSS filter + per-pixel "pro" adjustments, at preview size. This is the expensive part of a
+   * frame (applyPro touches every pixel), and it only depends on the key below, so drawing, moving
+   * layers, selecting and cropping reuse the cached result instead of recomputing it.
+   */
+  private cachedBase(s: EditState, w: number, h: number, m: DOMMatrix, k: number): HTMLCanvasElement {
+    const cache = this.baseCache;
+    const key = JSON.stringify([this.imgSrc, s.adjust, s.pro, s.rotate, s.flipH, s.flipV, s.scale, w, h]);
+    if (cache.key !== key) {
+      const c = cache.canvas;
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      // Only this canvas is read back (getImageData in applyPro), so only it asks for a CPU-backed store.
+      const ctx = c.getContext('2d', { willReadFrequently: true })!;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      this.drawBase(ctx, s, w, h, m, k, this.previewSrc ?? this.img!);
+      cache.key = key;
+    }
+    return cache.canvas;
+  }
+
+  private drawBase(
+    ctx: CanvasRenderingContext2D, s: EditState, w: number, h: number, m: DOMMatrix, k: number,
+    src: HTMLImageElement | ImageBitmap,
+  ) {
+    const img = this.img!;
+    ctx.setTransform(m);
+    ctx.filter = filterCss(s.adjust, k);
+    // The downscaled bitmap is drawn into the full-size source rectangle so `m` stays valid.
+    ctx.drawImage(src, 0, 0, img.naturalWidth, img.naturalHeight);
+    ctx.filter = 'none';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    applyPro(ctx, w, h, s.pro, k);
+  }
+
+  /** Returns pooled scratch canvas `i`, resized (and cleared) to w×h. */
+  private scratchCanvas(i: number, w: number, h: number): HTMLCanvasElement {
+    const c = this.scratch[i];
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    } else {
+      const ctx = c.getContext('2d')!;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.clearRect(0, 0, w, h);
+    }
+    return c;
+  }
+
   private maskedEffect(ctx: CanvasRenderingContext2D, c: HTMLCanvasElement, m: DOMMatrix, l: StrokeLayer) {
     const w = c.width, h = c.height;
-    const fx = document.createElement('canvas');
-    fx.width = w; fx.height = h;
+    // Exports draw at full resolution: use throwaway canvases there so the pool doesn't keep huge buffers.
+    const pooled = c === this.canvas;
+    const get = (i: number, cw: number, ch: number) => {
+      if (pooled) return this.scratchCanvas(i, cw, ch);
+      const t = document.createElement('canvas');
+      t.width = cw; t.height = ch;
+      return t;
+    };
+    const fx = get(0, w, h);
     const fctx = fx.getContext('2d')!;
+    let small: HTMLCanvasElement | undefined;
     if (l.kind === 'pixelate') {
       const block = Math.max(4, Math.round(Math.min(w, h) / 45));
       const sw = Math.max(1, Math.round(w / block)), sh = Math.max(1, Math.round(h / block));
-      const small = document.createElement('canvas');
-      small.width = sw; small.height = sh;
+      small = get(1, sw, sh);
       small.getContext('2d')!.drawImage(c, 0, 0, sw, sh);
       fctx.imageSmoothingEnabled = false;
       fctx.drawImage(small, 0, 0, w, h);
+      fctx.imageSmoothingEnabled = true;
     } else {
       fctx.filter = `blur(${Math.max(3, Math.min(w, h) / 60)}px)`;
       fctx.drawImage(c, 0, 0);
       fctx.filter = 'none';
     }
-    const mask = document.createElement('canvas');
-    mask.width = w; mask.height = h;
+    const mask = get(2, w, h);
     const mctx = mask.getContext('2d')!;
     mctx.setTransform(m);
     this.strokePaths(mctx, [l], '#000');
+    mctx.setTransform(1, 0, 0, 1, 0, 0);
     fctx.globalCompositeOperation = 'destination-in';
     fctx.drawImage(mask, 0, 0);
+    fctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(fx, 0, 0);
+    if (!pooled) {
+      this.freeCanvas(fx);
+      this.freeCanvas(mask);
+      if (small) this.freeCanvas(small);
+    }
   }
 
   private strokePaths(ctx: CanvasRenderingContext2D, strokes: Stroke[], color: string) {
@@ -1798,12 +2241,27 @@ export class AppComponent implements OnDestroy {
     }
     const pts = isStroke(l) ? l.points : [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
     const half = ((isStroke(l) ? l.size : l.width) * unit) / 2 + 4;
+    // Strokes can hold thousands of points and hover hit-tests every layer, so cache their box.
+    // Point arrays only grow while drawing and moving shifts every point, so length + first + last
+    // point plus the matrix identify the geometry.
+    let key = '';
+    if (isStroke(l)) {
+      const a = pts[0], z = pts[pts.length - 1];
+      key = `${pts.length}|${a?.x},${a?.y}|${z?.x},${z?.y}|${half}|${m.a},${m.b},${m.c},${m.d},${m.e},${m.f}`;
+      const hit = this.boxCache.get(l);
+      if (hit && hit.key === key) return hit.box;
+    }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) {
-      const q = m.transformPoint(new DOMPoint(p.x, p.y));
-      x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y);
+      const qx = m.a * p.x + m.c * p.y + m.e, qy = m.b * p.x + m.d * p.y + m.f;
+      if (qx < x0) x0 = qx;
+      if (qx > x1) x1 = qx;
+      if (qy < y0) y0 = qy;
+      if (qy > y1) y1 = qy;
     }
-    return { x: x0 - half, y: y0 - half, w: x1 - x0 + half * 2, h: y1 - y0 + half * 2 };
+    const box = { x: x0 - half, y: y0 - half, w: x1 - x0 + half * 2, h: y1 - y0 + half * 2 };
+    if (key) this.boxCache.set(l, { key, box });
+    return box;
   }
 
   private hitLayer(p: Pt): number {
@@ -1819,6 +2277,15 @@ export class AppComponent implements OnDestroy {
     return 0;
   }
 
+  /** Preset previews are not needed for first paint: build them when the browser is idle. */
+  private schedulePresetThumbs() {
+    if (!this.img || this.thumbsFor === this.imgSrc) return;
+    const run = () => this.makePresetThumbs();
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    if (ric) ric(run, { timeout: 1500 });
+    else setTimeout(run, 200);
+  }
+
   private makePresetThumbs() {
     const img = this.img;
     if (!img || this.thumbsFor === this.imgSrc) return;
@@ -1826,21 +2293,29 @@ export class AppComponent implements OnDestroy {
     const size = 96;
     const sc = size / Math.min(img.naturalWidth, img.naturalHeight);
     const w = Math.round(img.naturalWidth * sc), h = Math.round(img.naturalHeight * sc);
+    // Downscale the photo once, then run the 12 presets on the 96px copy instead of the full image.
+    const src = document.createElement('canvas');
+    src.width = size; src.height = size;
+    src.getContext('2d')!.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
     const thumbs: Record<string, string> = {};
     for (const p of PRESETS) {
-      const c = document.createElement('canvas');
-      c.width = size; c.height = size;
-      const ctx = c.getContext('2d', { willReadFrequently: true })!;
+      ctx.clearRect(0, 0, size, size);
       ctx.filter = filterCss({ ...DEFAULT_ADJUST, ...p.adjust }, size / 1000);
-      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      ctx.drawImage(src, 0, 0);
       ctx.filter = 'none';
-      applyPro(ctx, size, size, { ...DEFAULT_PRO, ...p.pro });
+      applyPro(ctx, size, size, { ...DEFAULT_PRO, ...p.pro }, sc);
       thumbs[p.id] = c.toDataURL('image/jpeg', 0.8);
     }
     this.presetThumbs = thumbs;
+    this.markDirty();
   }
 
   // ---------- Helpers ----------
+
+  round(n: number): number { return Math.round(n); }
 
   formatBytes(n: number): string {
     if (n < 1024) return `${n} B`;

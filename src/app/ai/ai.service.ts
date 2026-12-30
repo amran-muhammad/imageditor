@@ -32,6 +32,18 @@ export class AiService {
     return this.toCanvas(new ImageData(out, w, h));
   }
 
+  /**
+   * Stops all AI work: terminates the worker (which also aborts any model download in progress)
+   * and rejects pending calls with an `AbortError`. The next call starts a fresh worker.
+   */
+  cancel() {
+    const err = new DOMException('AI task cancelled', 'AbortError');
+    this.pending.forEach(p => p.reject(err));
+    this.pending.clear();
+    this.worker?.terminate();
+    this.worker = undefined;
+  }
+
   private call(req: DistributiveOmit<AiRequest, 'id'>, transfer: Transferable[], onStatus: (s: string) => void): Promise<Uint8ClampedArray> {
     const id = this.nextId++;
     const worker = this.getWorker();
