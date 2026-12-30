@@ -200,9 +200,9 @@ The image itself must be uploaded with `StorageService.uploadProjectAsset()`. Th
 
 ## Applying
 
-The Supabase MCP tools weren't loaded in the editor session where this was written, so nothing has been applied yet. Pick one of these:
+The project is `ttnyxaieseayegfguemd` (`https://ttnyxaieseayegfguemd.supabase.co`). The 7 migrations were applied there with `supabase db push` on 2026-12-30. To apply new migrations, pick one of these:
 
-1. **Supabase CLI:** `npx supabase link --project-ref ufslbvnnjloxpuycsfbr`, then `npx supabase db push`.
+1. **Supabase CLI:** `npx supabase link --project-ref ttnyxaieseayegfguemd`, then `npx supabase db push`.
 2. **MCP, from a terminal Claude Code session:** apply each file in order with `apply_migration`, then run `get_advisors` (security + performance).
 3. **Dashboard:** paste each file into the SQL editor in order.
 

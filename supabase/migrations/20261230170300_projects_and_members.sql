@@ -123,6 +123,12 @@ revoke execute on function private.shares_project_with(uuid) from public;
 grant execute on function private.project_role(uuid) to authenticated;
 grant execute on function private.has_project_role(uuid, text) to authenticated;
 grant execute on function private.shares_project_with(uuid) to authenticated;
+-- projects_before_update (SECURITY INVOKER) references has_project_role in an
+-- IF that runs on every update. Postgres checks EXECUTE when it prepares that
+-- expression, even when auth.uid() is null, so service_role needs it too or
+-- every service_role update of projects fails.
+grant execute on function private.project_role(uuid) to service_role;
+grant execute on function private.has_project_role(uuid, text) to service_role;
 
 -- ------------------------------------------------------------- triggers
 
@@ -189,9 +195,12 @@ grant update (title, description, width, height, document, thumbnail_path, delet
   on public.projects to authenticated;
 grant select, insert, update, delete on public.project_members to authenticated;
 
+-- The owner_id check comes first so insert(...).select() works: Postgres checks
+-- RETURNING rows against this policy BEFORE the row (and its owner membership
+-- row) exist, so has_project_role() alone would reject the creator.
 create policy "projects: members read" on public.projects
   for select to authenticated
-  using (private.has_project_role(id, 'viewer'));
+  using ((select auth.uid()) = owner_id or private.has_project_role(id, 'viewer'));
 
 create policy "projects: create own" on public.projects
   for insert to authenticated

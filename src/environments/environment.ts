@@ -1,5 +1,5 @@
 export const environment = {
   production: false,
-  supabaseUrl: 'https://ufslbvnnjloxpuycsfbr.supabase.co',
-  supabaseKey: '',  // Set via SUPABASE_ANON_KEY env var or replace here
+  supabaseUrl: 'https://ttnyxaieseayegfguemd.supabase.co',
+  supabaseKey: 'sb_publishable_hUkdoYVfXImBAbliuL4aYA_42O5mglc',  // publishable key: safe in the client, RLS does the protecting
 };

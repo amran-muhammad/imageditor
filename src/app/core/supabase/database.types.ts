@@ -1,5 +1,5 @@
 ﻿// Mirrors supabase/migrations. Regenerate with:
-//   npx supabase gen types typescript --project-id ufslbvnnjloxpuycsfbr > src/app/core/supabase/database.types.ts
+//   npx supabase gen types typescript --project-id ttnyxaieseayegfguemd > src/app/core/supabase/database.types.ts
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 

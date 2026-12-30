@@ -13,7 +13,8 @@ create schema if not exists private;
 
 revoke all on schema private from public;
 -- RLS policies run as the calling role, so that role needs to see the helpers.
-grant usage on schema private to authenticated, anon;
+-- service_role also fires the private trigger functions (seed scripts, edge functions).
+grant usage on schema private to authenticated, anon, service_role;
 
 create or replace function private.set_updated_at()
 returns trigger
