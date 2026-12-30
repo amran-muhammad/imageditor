@@ -34,7 +34,6 @@
     "@angular-devkit/build-angular": "^20.3.43",
     "@angular/cli": "^20.3.43",
     "@angular/compiler-cli": "^20.3.36",
-    "@esbuild/win32-x64": "^0.28.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/jasmine": "~5.1.0",
     "autoprefixer": "^10.7.1",
